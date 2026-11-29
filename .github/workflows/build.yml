@@ -45,11 +45,18 @@ jobs:
         run: xcodegen generate
       - name: Build app
         run: |
-          set -o pipefail
-          xcodebuild -project Foldside.xcodeproj -scheme Foldside -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tee xcodebuild.log | grep -E "error:|warning: .*Foldside|BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/Foldside.app
+          if ! xcodebuild -project Foldside.xcodeproj -scheme Foldside -configuration Release \
+              -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > xcodebuild.log 2>&1; then
+            echo "::group::Errors"
+            grep -nE "error:|Undefined symbol|referenced from|duplicate symbol|ld: |warning: .*(Foldside|RDPBridge)" xcodebuild.log | head -200
+            echo "::endgroup::"
+            tail -120 xcodebuild.log
+            exit 1
+          fi
+          grep -E "warning: .*(Foldside|RDPBridge)" xcodebuild.log | head -50 || true
+          grep -q "BUILD SUCCEEDED" xcodebuild.log
+          test -x build/Build/Products/Release-iphoneos/Foldside.app/Foldside
       - name: Package unsigned IPA
         run: |
           mkdir -p Payload
