@@ -61,12 +61,6 @@ final class StreamSession: ObservableObject {
         self.store = store
     }
 
-    deinit {
-        let id = streamID
-        task?.cancel()
-        MoonlightEngine.shared.stop(id: id)
-    }
-
     // MARK: Lifecycle
 
     func connect() {
@@ -274,13 +268,9 @@ final class StreamSession: ObservableObject {
     }
 
     func type(_ text: String) {
-        var utf8 = Array(text.utf8)
-        guard !utf8.isEmpty else { return }
-        _ = utf8.withUnsafeMutableBufferPointer { buf in
-            buf.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buf.count) {
-                LiSendUtf8TextEvent($0, UInt32(buf.count))
-            }
-        }
+        let length = UInt32(text.utf8.count)
+        guard length > 0 else { return }
+        _ = text.withCString { LiSendUtf8TextEvent($0, length) }
     }
 
     /// Windows only honours the real Ctrl+Alt+Del from the secure desktop; this sends the keys anyway.
@@ -364,10 +354,14 @@ final class MoonlightEngine: @unchecked Sendable {
         await withCheckedContinuation { (cont: CheckedContinuation<StartResult, Never>) in
             queue.async { [self] in
                 lock.lock()
+                let leftover = activeID
                 activeID = id
                 lastFailure = nil
                 self.session = session
                 lock.unlock()
+                // A stream whose session went away without stopping it: end it first,
+                // since moonlight-common-c can only run one.
+                if leftover != 0 { ml_stream_stop() }
 
                 let cStrings = [params.address, params.appVersion, params.gfeVersion, params.rtspURL ?? ""].map { strdup($0) }
                 var p = MLStreamParams()

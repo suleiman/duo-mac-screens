@@ -4,7 +4,7 @@ import SwiftUI
 /// web UI on the PC. Sunshine then trusts this phone's certificate, and we pin the PC's.
 struct PairingView: View {
     let connection: Connection
-    var onPaired: () -> Void = {}
+    let onPaired: () -> Void
 
     @EnvironmentObject private var store: ConnectionStore
     @Environment(\.dismiss) private var dismiss
@@ -12,6 +12,11 @@ struct PairingView: View {
     @State private var state: PairState = .working("Contacting Sunshine…")
     @State private var task: Task<Void, Never>?
     @State private var showLog = false
+
+    init(connection: Connection, onPaired: @escaping () -> Void = {}) {
+        self.connection = connection
+        self.onPaired = onPaired
+    }
 
     enum PairState: Equatable {
         case working(String)

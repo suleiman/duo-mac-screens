@@ -58,15 +58,16 @@ final class GameStreamClient: @unchecked Sendable {
         self.httpPort = httpPort
         self.httpsPort = httpsPort
         self.identity = identity
-        tls = TLSHandler(identity: identity)
-        if let pem = serverCertPEM { tls.pinnedDER = Crypto.pemToDER(pem) }
+        let handler = TLSHandler(identity: identity)
+        if let pem = serverCertPEM { handler.pinnedDER = Crypto.pemToDER(pem) }
+        tls = handler
         let cfg = URLSessionConfiguration.ephemeral
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         cfg.urlCache = nil
         cfg.httpShouldUsePipelining = false
         cfg.httpMaximumConnectionsPerHost = 1
         cfg.timeoutIntervalForResource = 600
-        session = URLSession(configuration: cfg, delegate: tls, delegateQueue: nil)
+        session = URLSession(configuration: cfg, delegate: handler, delegateQueue: nil)
     }
 
     deinit { session.invalidateAndCancel() }

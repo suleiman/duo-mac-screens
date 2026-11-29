@@ -120,10 +120,11 @@ struct ConnectionEditor: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     Stepper("HTTP port  \(c.port)", value: $c.port, in: 1...65535)
+                    Text("“Desktop” mirrors the PC's screen as it is. Sunshine's default port is 47989 (its web UI is on the next port up).")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 } header: {
                     Text("Advanced")
-                } footer: {
-                    Text("“Desktop” mirrors the PC's screen as it is. Sunshine's default port is 47989 (its web UI is on the next port up).")
                 }
             }
             .navigationTitle(isNew ? "Add Computer" : "Edit Computer")
