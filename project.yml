@@ -16,6 +16,46 @@ settings:
     DEAD_CODE_STRIPPING: YES
 
 targets:
+  # moonlight-common-c (GameStream client core) + its enet and nanors dependencies.
+  MoonlightCommon:
+    type: library.static
+    platform: iOS
+    # Only .c files are listed; headers come from HEADER_SEARCH_PATHS. (Listing them would put
+    # enet's time.h into Xcode's header map, where it can shadow the system <time.h>.)
+    sources:
+      - path: ThirdParty/moonlight-common-c/src
+        includes: ["*.c"]
+      - path: ThirdParty/moonlight-common-c/enet
+        includes: ["*.c"]
+      - path: ThirdParty/moonlight-common-c/nanors
+        includes: ["rs.c", "deps/obl/oblas_lite.c", "deps/obl/oblas_common.c"]
+    settings:
+      base:
+        PRODUCT_NAME: MoonlightCommon
+        GCC_C_LANGUAGE_STANDARD: gnu11
+        GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+        SKIP_INSTALL: YES
+        USE_HEADERMAP: NO
+        HEADER_SEARCH_PATHS:
+          - "$(PROJECT_DIR)/ThirdParty/moonlight-common-c/src"
+          - "$(PROJECT_DIR)/ThirdParty/moonlight-common-c/enet/include"
+          - "$(PROJECT_DIR)/ThirdParty/moonlight-common-c/nanors"
+          - "$(PROJECT_DIR)/ThirdParty/moonlight-common-c/nanors/deps/obl"
+          - "$(PROJECT_DIR)/Vendor/include"
+        GCC_PREPROCESSOR_DEFINITIONS:
+          - "$(inherited)"
+          - "NDEBUG=1"
+          - "__APPLE_USE_RFC_3542=1"
+          - "HAS_SOCKLEN_T=1"
+          - "HAS_FCNTL=1"
+          - "HAS_IOCTL=1"
+          - "HAS_POLL=1"
+          - "HAS_GETADDRINFO=1"
+          - "HAS_GETNAMEINFO=1"
+          - "HAS_INET_PTON=1"
+          - "HAS_INET_NTOP=1"
+          - "HAS_MSGHDR_FLAGS=1"
+
   Foldside:
     type: application
     platform: iOS
@@ -45,7 +85,10 @@ targets:
         UIRequiresFullScreen: false
         UIStatusBarHidden: false
         NSLocalNetworkUsageDescription: >-
-          Foldside connects to computers on your local network using Remote Desktop.
+          Foldside connects to the PCs you add to stream their screen.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
         ITSAppUsesNonExemptEncryption: false
         UIFileSharingEnabled: false
         UIApplicationSupportsIndirectInputEvents: true
@@ -58,12 +101,13 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SWIFT_OBJC_BRIDGING_HEADER: Foldside/Bridge/Foldside-Bridging-Header.h
         HEADER_SEARCH_PATHS:
-          - "$(PROJECT_DIR)/Vendor/include/freerdp3"
-          - "$(PROJECT_DIR)/Vendor/include/winpr3"
+          - "$(PROJECT_DIR)/Vendor/include"
+          - "$(PROJECT_DIR)/ThirdParty/moonlight-common-c/src"
         LIBRARY_SEARCH_PATHS:
           - "$(PROJECT_DIR)/Vendor/lib"
         OTHER_LDFLAGS:
-          - "-lfreerdp-bundle"
+          - "-lssl"
+          - "-lcrypto"
         GCC_C_LANGUAGE_STANDARD: gnu17
         GCC_WARN_INHIBIT_ALL_WARNINGS: NO
         WARNING_CFLAGS:
@@ -73,8 +117,9 @@ targets:
         # Set your Apple team ID here (or in Xcode > Signing & Capabilities).
         DEVELOPMENT_TEAM: ""
     dependencies:
+      - target: MoonlightCommon
       - sdk: Metal.framework
-      # FreeRDP's H.264 backend on Apple platforms uses VideoToolbox/CoreMedia.
+      # Hardware H.264/HEVC decoding.
       - sdk: VideoToolbox.framework
       - sdk: CoreMedia.framework
       - sdk: CoreVideo.framework
@@ -84,5 +129,4 @@ targets:
       - sdk: SystemConfiguration.framework
       - sdk: CFNetwork.framework
       - sdk: Foundation.framework
-      - sdk: libz.tbd
-      - sdk: libiconv.tbd
+      - sdk: CoreImage.framework

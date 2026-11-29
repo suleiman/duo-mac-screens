@@ -1,8 +1,11 @@
 # Foldside
 
-A Remote Desktop (RDP) client built for **iPhone Duo**. It also works on any iPhone or iPad.
-It connects straight to a Windows PC on port 3389 using the open-source
-[FreeRDP 3](https://github.com/FreeRDP/FreeRDP) engine, with no relay server and no account.
+A remote-screen app built for **iPhone Duo** that also works on any iPhone or iPad.
+It mirrors your Windows PC's **live console session**: the same desktop you see on the PC's
+monitor, which stays signed in and usable while you control it from the phone. It speaks
+the GameStream protocol (the one Moonlight uses) to [Sunshine](https://github.com/LizardByte/Sunshine)
+on the PC, through [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c),
+with hardware H.264/HEVC decoding. No relay server and no account.
 
 ## Built to iPhone Duo's displays
 
@@ -26,50 +29,50 @@ Everything is encoded in `Foldside/App/Models/DuoSpec.swift`.
 ## What it does
 
 **Made for folding**
-- **Resizes Windows to fit whichever screen you're using.** Folding or unfolding
-  sends the new size over RDP's Display Control channel, so the Windows desktop
-  reflows instead of letterboxing.
-- **Laptop layout.** The desktop sits on the top half and a trackpad, click buttons
-  and PC keys fill the bottom half. Hold the open phone half-folded and it works like a
-  tiny laptop.
+- **Laptop layout.** The PC's screen sits on the top half and a trackpad, click buttons
+  and PC keys fill the bottom half, split exactly at the hinge. Hold the open phone
+  half-folded and it works like a tiny laptop.
+- **Refits on fold/unfold.** The stream keeps its size (Sunshine scales the PC's screen to
+  it; the PC's own resolution never changes), and Foldside refits it to the cover or inner
+  screen. Pinch to zoom up to 6×.
 - **Remembers your layout** for each posture (folded or unfolded) and orientation.
-  Pick Laptop once for "unfolded, landscape" and it comes back every time. iOS has no
-  public hinge-angle API, so this is how half-folded use is handled.
 
 **Touch input**
 - **Touch mode:** tap to click, long-press to right-click, drag to drag.
-- **Trackpad mode:** an on-screen cursor with acceleration; hold then slide to drag.
-- Two-finger tap right-clicks. Two-finger drag scrolls with natural direction.
-  Pinch zooms up to 6×. Three-finger drag pans. Three-finger tap toggles the keyboard.
-- **Key strip** above the keyboard: Esc, Tab, sticky Ctrl/Alt/Shift/Win (tap once
-  for the next key, tap again to lock), arrows with auto-repeat, Del/Home/End/PgUp/PgDn, and F1–F12.
-- **Hardware keyboards** send real scancodes, so every shortcut works. Key repeat
-  is handled in the app. ⌘ maps to the Windows key, or to Ctrl if you set it.
-- **Bluetooth mouse or trackpad:** hover moves the pointer, buttons and scroll wheel work,
-  and the iOS pointer is hidden so only the Windows cursor shows.
+- **Trackpad mode:** slide to move the PC's pointer, with acceleration; hold then slide to drag.
+- Two-finger tap right-clicks. Two-finger drag scrolls (natural direction, high-resolution wheel).
+  Three-finger drag pans when zoomed. Three-finger tap toggles the keyboard.
+- **Key strip** above the keyboard: Esc, Tab, sticky Ctrl/Alt/Shift/Win, arrows with
+  auto-repeat, Del/Home/End/PgUp/PgDn and F1–F12. Typed text is sent as Unicode.
+- **Hardware keyboards** send real keys (translated to Windows virtual-key codes), so
+  shortcuts work. ⌘ maps to the Windows key, or to Ctrl if you set it.
+- **Bluetooth mouse or trackpad:** hover moves the pointer; buttons and the wheel work.
 
 **Connection**
-- NLA/CredSSP, TLS, and RD Gateway.
-- Trust-on-first-use certificate check showing the fingerprint, with a loud warning if the
-  certificate later changes.
-- Passwords stored in the Keychain (this device only).
-- The GFX pipeline with hardware H.264 (AVC420/AVC444 via VideoToolbox) or
-  RemoteFX/progressive, and Metal rendering that uploads only the changed rectangles.
-- When the app returns from the background it reconnects, and it pauses screen updates while
-  in the background.
-- A library of saved computers with live thumbnails.
+- Sunshine's HTTP/HTTPS API (serverinfo, applist, launch, resume, cancel) on ports 47989/47984.
+- One-time **PIN pairing**. The phone's client certificate is created on first use and kept in
+  the Keychain; the PC's certificate is pinned when you pair.
+- Streams Sunshine's **Desktop** app, so you mirror the console session instead of starting a new one.
+  If a session is already running, Foldside rejoins it.
+- H.264 or HEVC decoded by VideoToolbox, drawn with Metal straight from the decoder's
+  IOSurface-backed frames.
+- When the app goes to the background the stream stops (the Desktop app keeps running on the
+  PC) and resumes when you come back.
+- A **connection log** (Details on any error) shows each step, for diagnosing problems on the phone.
 
 ## Project layout
 
 ```
-Foldside/Bridge/RDPBridge.{h,c}   C facade over FreeRDP: session thread, frames, input, resize
-Foldside/App/RDP/                 Swift session wrapper, scancode tables
+ThirdParty/moonlight-common-c/    GameStream client core (vendored; see VENDORED.md)
+Foldside/Bridge/MLStream.{h,c}    C glue: stream start/stop, VideoToolbox decoder, log
+Foldside/Bridge/MLCrypto.{h,c}    OpenSSL pairing crypto (client cert, AES, signatures)
+Foldside/App/Stream/              Sunshine HTTP/pairing client, stream session, key tables
 Foldside/App/Desktop/             Metal renderer, gesture/keyboard view, key strip
 Foldside/App/Session/             Session screen, control dock, laptop trackpad deck
-Foldside/App/Library/             Computer list, editor, settings, setup guide
-scripts/build-deps-ios.sh         Builds OpenSSL + FreeRDP static libs for iOS → Vendor/
-scripts/test-bridge-linux.sh      Integration test of the bridge against FreeRDP's sample server
-.github/workflows/build.yml       CI: bridge test + unsigned .ipa
+Foldside/App/Library/             Computer list, editor, pairing, settings, setup guide
+scripts/build-deps-ios.sh         Builds OpenSSL static libs for iOS → Vendor/
+scripts/test-core-linux.sh        Builds moonlight-common-c and runs the crypto unit test
+.github/workflows/build.yml       CI: Linux checks + unsigned .ipa
 project.yml                       XcodeGen spec (the .xcodeproj is generated)
 ```
 
@@ -78,7 +81,7 @@ project.yml                       XcodeGen spec (the .xcodeproj is generated)
 ### Option A: no Mac needed (GitHub Actions, then sideload from Windows)
 
 1. Push this repo to GitHub (it can be private). The **Build** workflow runs on
-   every push. The first run takes about 15 minutes; later runs reuse the cached dependencies.
+   every push. The first run takes about 10 minutes; later runs reuse the cached OpenSSL build.
 2. Download `Foldside-unsigned.ipa` from the repo's **Releases → Foldside (latest build)**.
    Every push to `main` updates it.
 3. On your Windows PC, install [Sideloadly](https://sideloadly.io). Plug in the iPhone,
@@ -91,7 +94,7 @@ project.yml                       XcodeGen spec (the .xcodeproj is generated)
 ### Option B: on a Mac with Xcode 16+
 
 ```bash
-brew install cmake ninja xcodegen
+brew install xcodegen
 ```
 
 ```bash
@@ -106,40 +109,47 @@ In Xcode, pick your team under Signing & Capabilities, change the bundle ID if n
 then run it on your phone. For the Apple-silicon Simulator, build the dependencies with
 `PLATFORM=SIMULATORARM64 scripts/build-deps-ios.sh`.
 
-### Testing the RDP core on Linux
+### Checks on Linux
 
 ```bash
-scripts/test-bridge-linux.sh
+scripts/test-core-linux.sh
 ```
 
-This builds FreeRDP and its sample server, then drives `RDPBridge.c` through a complete
-session: TLS, the certificate callback, frames, mouse, wheel, Unicode and scancode
-keys, Ctrl+Alt+Del, resize, suppress-output and disconnect. It runs under
+This builds the vendored moonlight-common-c with its own CMake (warnings are errors) and runs
+the pairing-crypto unit test (client certificate, PKCS#12, AES-ECB, RSA signatures) under
 AddressSanitizer and UBSan.
 
 ## Setting up the Windows PC
 
-1. You need Windows **Pro, Enterprise or Education**. Windows Home can't host RDP.
-2. Open Settings › System › Remote Desktop and turn it **On**. Leave NLA on.
-3. Note the PC name shown on that page, or get its IPv4 address from `ipconfig`.
-4. Sign in with your Microsoft account email and password (not your PIN), or with a local
-   account's user name.
+1. Install [Sunshine](https://github.com/LizardByte/Sunshine/releases). It works on any edition
+   of Windows (Home included) and doesn't sign anyone out.
+2. Open `https://localhost:47990` on the PC and create a Sunshine user name and password.
+3. Leave the **Desktop** application in Sunshine's Applications list.
+4. The installer adds firewall rules. If a connection fails, allow TCP 47984, 47989, 48010 and
+   UDP 47998–48000 and 48010.
 
-Away from home, use a VPN such as Tailscale or WireGuard, or an RD Gateway. Don't
-forward port 3389 to the internet.
+### Pairing the phone
 
-## Known limits (v1)
+1. In Foldside tap **+**, enter the PC's Tailscale name or IP address (for example
+   `my-pc.tailnet.ts.net` or `100.x.y.z`) and tap **Pair with Sunshine…**. A 4-digit PIN appears.
+2. In Sunshine's web page (`https://localhost:47990` on the PC, or `https://<host>:47990` from
+   another device), open **PIN**, type the PIN and a name for the phone, and press **Send**.
+3. Foldside shows **Paired**. Save, then tap the PC to connect.
 
-- No sound, clipboard sync, or drive redirection yet. The FreeRDP channels exist and
-  are switched off in `build-deps-ios.sh` to keep the first build small.
-- H.264 (AVC420 and AVC444) is decoded in hardware by VideoToolbox and is on by default.
-  FreeRDP can't check for the decoder at runtime in a static build, so each computer has an
-  **H.264 video** switch in its settings. Turn it off to fall back to RemoteFX/progressive.
+Away from home, use Tailscale (or another VPN) on both devices. Don't forward Sunshine's ports
+to the internet.
+
+## Known limits
+
+- No audio on the phone yet: sound keeps playing on the PC (that's the default; moonlight-common-c
+  receives the audio stream but Foldside doesn't decode Opus yet).
+- No clipboard sync or file transfer (GameStream has neither).
+- Ctrl+Alt+Del can't reach Windows' secure desktop through Sunshine.
 - iOS doesn't expose the hinge angle, so Foldside can't tell "open flat" from
   "half-closed". It infers folded or unfolded from the screen size, defaults to the
   sensible layout, and remembers your choice for each posture and orientation.
 
 ## License
 
-The app code is yours. FreeRDP is Apache-2.0 and OpenSSL is Apache-2.0. Keep their
-notices if you distribute builds.
+moonlight-common-c (vendored in `ThirdParty/`) is GPLv3, so builds that include it are GPLv3 as
+a whole. OpenSSL is Apache-2.0. Keep their notices if you share builds.

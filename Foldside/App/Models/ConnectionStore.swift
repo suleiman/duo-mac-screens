@@ -2,8 +2,8 @@ import Foundation
 import Security
 import UIKit
 
-/// Persists the connection library as JSON in Application Support, and
-/// passwords in the Keychain (device-only, available after first unlock).
+/// Persists the connection library as JSON in Application Support, and each PC's
+/// pinned Sunshine certificate in the Keychain (device-only, available after first unlock).
 @MainActor
 final class ConnectionStore: ObservableObject {
     @Published private(set) var connections: [Connection] = []
@@ -34,19 +34,19 @@ final class ConnectionStore: ObservableObject {
         }
     }
 
-    func upsert(_ connection: Connection, password: String?, gatewayPassword: String?) {
+    func upsert(_ connection: Connection) {
         if let i = connections.firstIndex(where: { $0.id == connection.id }) {
             connections[i] = connection
         } else {
             connections.append(connection)
         }
-        if let password { Keychain.set(password, account: connection.id.uuidString) }
-        if let gatewayPassword { Keychain.set(gatewayPassword, account: "gw-" + connection.id.uuidString) }
         save()
     }
 
     func delete(_ connection: Connection) {
         connections.removeAll { $0.id == connection.id }
+        clearServerCertificate(for: connection.id)
+        // Remove what the RDP-era app kept for this entry.
         Keychain.delete(account: connection.id.uuidString)
         Keychain.delete(account: "gw-" + connection.id.uuidString)
         try? FileManager.default.removeItem(at: thumbnailURL(for: connection))
@@ -58,7 +58,8 @@ final class ConnectionStore: ObservableObject {
         copy.id = UUID()
         copy.name = connection.displayName + " copy"
         copy.lastConnected = nil
-        upsert(copy, password: password(for: connection), gatewayPassword: gatewayPassword(for: connection))
+        upsert(copy)
+        if let cert = serverCertificate(for: connection.id) { setServerCertificate(cert, for: copy.id) }
     }
 
     func markConnected(_ id: UUID) {
@@ -67,13 +68,24 @@ final class ConnectionStore: ObservableObject {
         save()
     }
 
-    func password(for connection: Connection) -> String? {
-        Keychain.get(account: connection.id.uuidString)
+    // MARK: Pairing
+
+    /// The PC's certificate (PEM) saved when this phone was paired with it.
+    func serverCertificate(for id: UUID) -> Data? {
+        Keychain.getData(account: "server-" + id.uuidString)
     }
 
-    func gatewayPassword(for connection: Connection) -> String? {
-        Keychain.get(account: "gw-" + connection.id.uuidString)
+    func setServerCertificate(_ pem: Data, for id: UUID) {
+        Keychain.setData(pem, account: "server-" + id.uuidString)
+        objectWillChange.send()
     }
+
+    func clearServerCertificate(for id: UUID) {
+        Keychain.delete(account: "server-" + id.uuidString)
+        objectWillChange.send()
+    }
+
+    func isPaired(_ id: UUID) -> Bool { serverCertificate(for: id) != nil }
 
     // MARK: Thumbnails
 
@@ -112,7 +124,7 @@ final class ConnectionStore: ObservableObject {
 enum Keychain {
     private static let service = "app.foldside.rdp"
 
-    static func set(_ value: String, account: String) {
+    static func setData(_ value: Data, account: String) {
         delete(account: account)
         guard !value.isEmpty else { return }
         let query: [String: Any] = [
@@ -120,12 +132,12 @@ enum Keychain {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: Data(value.utf8),
+            kSecValueData as String: value,
         ]
         SecItemAdd(query as CFDictionary, nil)
     }
 
-    static func get(account: String) -> String? {
+    static func getData(account: String) -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -134,9 +146,8 @@ enum Keychain {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var out: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess,
-              let data = out as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess else { return nil }
+        return out as? Data
     }
 
     static func delete(account: String) {

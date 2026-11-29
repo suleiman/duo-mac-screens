@@ -8,15 +8,11 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
 
     // MARK: Public state
 
-    var session: RDPSession? {
+    var session: StreamSession? {
         didSet {
             renderer?.session = session
             renderer?.reset()
             session?.onFrame = { [weak self] in self?.metalView.setNeedsDisplay() }
-            session?.onServerCursorPosition = { [weak self] p in
-                self?.cursorRemote = p
-                self?.updateCursorLayer()
-            }
         }
     }
     let input: InputController
@@ -702,7 +698,7 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
         guard !modifiers.contains(sc) else { return }
         repeatTimer?.invalidate()
         repeatingScancode = sc
-        // iOS doesn't deliver key repeats as presses, and RDP servers don't auto-repeat, so we do.
+        // iOS doesn't deliver key repeats as presses, so the app repeats held keys itself.
         repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.repeatingScancode == sc else { return }

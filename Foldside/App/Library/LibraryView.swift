@@ -91,7 +91,7 @@ struct LibraryView: View {
                 Image(systemName: "pc").font(.system(size: 48, weight: .medium)).foregroundStyle(.white)
             }
             Text("Add your Windows PC").font(.title2.weight(.bold))
-            Text("Connect with Remote Desktop and use Windows from your phone — folded like a phone or unfolded like a tiny laptop.")
+            Text("Mirror your PC's screen with Sunshine and use it from your phone — folded like a phone or unfolded like a tiny laptop. The PC stays signed in and keeps working as usual.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 360)
@@ -154,8 +154,8 @@ struct ConnectionCard: View {
 
     private var subtitle: String {
         var parts: [String] = []
-        if !connection.username.isEmpty { parts.append(connection.username) }
         parts.append(connection.host)
+        parts.append("\(connection.streamMode.height)p\(connection.streamMode.fps)")
         if let d = connection.lastConnected {
             parts.append(d.formatted(.relative(presentation: .named)))
         }
@@ -201,7 +201,7 @@ struct SettingsView: View {
                 }
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
-                    LabeledContent("RDP engine", value: "FreeRDP 3")
+                    LabeledContent("Streaming", value: "moonlight-common-c (GameStream)")
                 }
             }
             .navigationTitle("Settings")
@@ -218,28 +218,29 @@ struct SetupGuideView: View {
         NavigationStack {
             List {
                 Section {
-                    step(1, "Use Windows Pro, Enterprise or Education",
-                         "Windows Home can't accept Remote Desktop connections. Check in Settings › System › About.")
-                    step(2, "Turn on Remote Desktop",
-                         "Settings › System › Remote Desktop › On. Keep “Require Network Level Authentication” on.")
-                    step(3, "Find the PC's name or address",
-                         "It's shown on the same Remote Desktop page (PC name), or run ipconfig for the IPv4 address.")
-                    step(4, "Sign in with your Windows account",
-                         "Use your Microsoft account email and password (not the PIN), or a local account's user name.")
+                    step(1, "Install Sunshine",
+                         "Download it from github.com/LizardByte/Sunshine and install it. It runs in the background and starts with Windows.")
+                    step(2, "Set a Sunshine login",
+                         "Open https://localhost:47990 on the PC and create a user name and password for its web page.")
+                    step(3, "Keep the “Desktop” app",
+                         "Sunshine comes with an app called Desktop. Streaming it mirrors whatever is on the PC's screen; nothing on the PC is locked or signed out.")
+                    step(4, "Allow it through the firewall",
+                         "The installer does this. If connecting fails, allow TCP 47984, 47989, 48010 and UDP 47998–48000 and 48010.")
                 } header: {
                     Text("On the PC")
                 }
                 Section {
-                    Text("Your phone and PC on the same Wi-Fi works out of the box. Away from home, use a VPN such as Tailscale or WireGuard, or a Remote Desktop Gateway. Don't expose port 3389 directly to the internet.")
-                        .font(.subheadline)
-                } header: {
-                    Text("Connecting from outside your home")
-                }
-                Section {
-                    Text("Allow Foldside to find devices on your local network when iOS asks. If you said no, enable it in Settings › Privacy & Security › Local Network.")
-                        .font(.subheadline)
+                    step(1, "Add the PC", "Tap +, then enter the PC's Tailscale name or IP address.")
+                    step(2, "Pair", "Tap “Pair with Sunshine…”. Type the PIN shown into the PIN tab of Sunshine's web page.")
+                    step(3, "Connect", "Tap the PC in the list. You see and control the PC's live screen.")
                 } header: {
                     Text("On the iPhone")
+                }
+                Section {
+                    Text("Tailscale (or another VPN) on both the PC and the phone lets you connect from anywhere without opening ports to the internet. If iOS asks, allow Foldside to find devices on your local network.")
+                        .font(.subheadline)
+                } header: {
+                    Text("Away from home")
                 }
             }
             .navigationTitle("Set up your PC")

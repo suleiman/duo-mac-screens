@@ -6,23 +6,18 @@ on:
   workflow_dispatch:
 
 env:
-  FREERDP_VERSION: "3.33.1"
   OPENSSL_VERSION: "3.6.5"
 
 jobs:
-  bridge-test:
-    name: RDP bridge integration test (Linux)
+  core-test:
+    name: Moonlight core + pairing crypto (Linux)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libssl-dev zlib1g-dev
-      - uses: actions/cache@v4
-        with:
-          path: .deps/linux/prefix
-          key: freerdp-linux-${{ env.FREERDP_VERSION }}-${{ hashFiles('scripts/test-bridge-linux.sh') }}
-      - name: Build FreeRDP + run bridge test
-        run: scripts/test-bridge-linux.sh
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libssl-dev
+      - name: Build moonlight-common-c + run crypto test
+        run: scripts/test-core-linux.sh
 
   ios:
     name: iOS app (unsigned .ipa)
@@ -39,8 +34,8 @@ jobs:
         id: deps
         with:
           path: Vendor
-          key: ios-deps-${{ env.FREERDP_VERSION }}-${{ env.OPENSSL_VERSION }}-${{ hashFiles('scripts/build-deps-ios.sh') }}
-      - name: Build OpenSSL + FreeRDP for iOS
+          key: ios-openssl-${{ env.OPENSSL_VERSION }}-${{ hashFiles('scripts/build-deps-ios.sh') }}
+      - name: Build OpenSSL for iOS
         if: steps.deps.outputs.cache-hit != 'true'
         run: scripts/build-deps-ios.sh
       - name: Generate Xcode project
@@ -51,12 +46,12 @@ jobs:
               -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
               CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > xcodebuild.log 2>&1; then
             echo "::group::Errors"
-            grep -nE "error:|Undefined symbol|referenced from|duplicate symbol|ld: |warning: .*(Foldside|RDPBridge)" xcodebuild.log | head -200
+            grep -nE "error:|Undefined symbol|referenced from|duplicate symbol|ld: |warning: .*/Foldside/" xcodebuild.log | head -200
             echo "::endgroup::"
             tail -120 xcodebuild.log
             exit 1
           fi
-          grep -E "warning: .*(Foldside|RDPBridge)" xcodebuild.log | head -50 || true
+          grep -E "warning: .*/Foldside/" xcodebuild.log | sort -u | head -80 || true
           grep -q "BUILD SUCCEEDED" xcodebuild.log
           test -x build/Build/Products/Release-iphoneos/Foldside.app/Foldside
       - name: Package unsigned IPA

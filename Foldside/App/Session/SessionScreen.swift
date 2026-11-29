@@ -5,8 +5,13 @@ struct SessionScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var showGestureHelp = false
+    @State private var showPairing = false
+    @State private var showLog = false
+
+    private let store: ConnectionStore
 
     init(connection: Connection, store: ConnectionStore) {
+        self.store = store
         // Autoclosure: evaluated once for the lifetime of the screen.
         _controller = StateObject(wrappedValue: SessionController(connection: connection, store: store))
     }
@@ -16,7 +21,8 @@ struct SessionScreen: View {
             VStack(spacing: 0) {
                 DesktopContainer(controller: controller)
                     .overlay {
-                        PhaseOverlay(session: controller.session, controller: controller, onClose: close)
+                        PhaseOverlay(session: controller.session, controller: controller, onClose: close,
+                                     onPair: { showPairing = true }, onShowLog: { showLog = true })
                     }
 
                 if controller.layout == .laptop {
@@ -37,7 +43,11 @@ struct SessionScreen: View {
         .preferredColorScheme(.dark)
         .onChange(of: scenePhase) { _, phase in controller.scenePhaseChanged(phase) }
         .sheet(isPresented: $showGestureHelp) { GestureHelpView() }
-        .overlay { CertificateOverlay(session: controller.session) }
+        .sheet(isPresented: $showPairing) {
+            PairingView(connection: controller.connection) { controller.reconnect() }
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $showLog) { LogView() }
     }
 
     private func close() {
@@ -48,9 +58,11 @@ struct SessionScreen: View {
 }
 
 private struct PhaseOverlay: View {
-    @ObservedObject var session: RDPSession
+    @ObservedObject var session: StreamSession
     let controller: SessionController
     let onClose: () -> Void
+    let onPair: () -> Void
+    let onShowLog: () -> Void
 
     var body: some View {
         switch session.phase {
@@ -59,11 +71,28 @@ private struct PhaseOverlay: View {
                 ProgressView().controlSize(.large).tint(.white)
                 Text("Connecting to \(controller.connection.displayName)…")
                     .font(.headline)
+                if !session.statusText.isEmpty {
+                    Text(session.statusText)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 320)
+                }
                 Button("Cancel", role: .cancel, action: onClose)
                     .buttonStyle(.bordered)
             }
         case .connected:
-            EmptyView()
+            if session.poorConnection {
+                VStack {
+                    Label("Slow connection", systemImage: "wifi.exclamationmark")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .environment(\.colorScheme, .dark)
+                        .padding(.top, 10)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+            }
         case .disconnected:
             StatusCard {
                 Image(systemName: "pc").font(.system(size: 34))
@@ -71,6 +100,19 @@ private struct PhaseOverlay: View {
                 HStack {
                     Button("Close", action: onClose).buttonStyle(.bordered)
                     Button("Reconnect") { controller.reconnect() }.buttonStyle(.borderedProminent)
+                }
+            }
+        case let .needsPairing(message):
+            StatusCard {
+                Image(systemName: "link.badge.plus").font(.system(size: 32))
+                Text("Pair with Sunshine").font(.headline)
+                Text(message)
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
+                HStack {
+                    Button("Close", action: onClose).buttonStyle(.bordered)
+                    Button("Pair now", action: onPair).buttonStyle(.borderedProminent)
                 }
             }
         case let .failed(message):
@@ -84,25 +126,10 @@ private struct PhaseOverlay: View {
                     .frame(maxWidth: 320)
                 HStack {
                     Button("Close", action: onClose).buttonStyle(.bordered)
+                    Button("Details", action: onShowLog).buttonStyle(.bordered)
                     Button("Try again") { controller.reconnect() }.buttonStyle(.borderedProminent)
                 }
             }
-        }
-    }
-
-}
-
-private struct CertificateOverlay: View {
-    @ObservedObject var session: RDPSession
-
-    var body: some View {
-        if let prompt = session.certificatePrompt {
-            ZStack {
-                Color.black.opacity(0.55).ignoresSafeArea()
-                CertificateCard(prompt: prompt)
-                    .padding(20)
-            }
-            .transition(.opacity)
         }
     }
 }
@@ -116,63 +143,6 @@ private struct StatusCard<Content: View>: View {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .environment(\.colorScheme, .dark)
             .padding()
-    }
-}
-
-struct CertificateCard: View {
-    let prompt: CertificatePrompt
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: prompt.changed ? "exclamationmark.shield.fill" : "checkmark.shield")
-                    .font(.title2)
-                    .foregroundStyle(prompt.changed ? .red : .orange)
-                Text(prompt.changed ? "The PC's identity changed" : "Verify this PC")
-                    .font(.title3.weight(.semibold))
-            }
-            Text(prompt.changed
-                 ? "The certificate for \(prompt.host) is different from the one you trusted before. If you didn't reinstall Windows or change the PC's certificate, someone may be intercepting the connection."
-                 : "Windows PCs use a self-signed certificate by default, so this prompt is normal the first time. Check the fingerprint matches if you're on an untrusted network.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            VStack(alignment: .leading, spacing: 6) {
-                row("Host", "\(prompt.host):\(prompt.port)")
-                row("Issued to", prompt.commonName.isEmpty ? prompt.subject : prompt.commonName)
-                row("Issuer", prompt.issuer)
-                row("Fingerprint", prompt.fingerprint, mono: true)
-            }
-            .padding(12)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-            VStack(spacing: 8) {
-                Button { prompt.trust() } label: {
-                    Text(prompt.changed ? "Trust the new certificate" : "Trust and remember").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(prompt.changed ? .red : .accentColor)
-                Button { prompt.trustOnce() } label: { Text("Connect once").frame(maxWidth: .infinity) }
-                    .buttonStyle(.bordered)
-                Button(role: .cancel) { prompt.reject() } label: { Text("Cancel").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderless)
-            }
-            .controlSize(.large)
-        }
-        .padding(20)
-        .frame(maxWidth: 440)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-    }
-
-    private func row(_ k: String, _ v: String, mono: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(k).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
-            Text(v)
-                .font(mono ? .caption.monospaced() : .caption)
-                .textSelection(.enabled)
-                .lineLimit(mono ? 3 : 2)
-        }
     }
 }
 
@@ -209,7 +179,7 @@ struct GestureHelpView: View {
                     help("keyboard", "Three-finger tap", "Show or hide the keyboard")
                 }
                 Section("On iPhone Duo") {
-                    Label("Folding or unfolding resizes the Windows desktop to fit the 5.4″ cover or the 7.6″ inner screen.", systemImage: "iphone.gen3")
+                    Label("Folding or unfolding refits the PC's screen to the 5.4″ cover or the 7.6″ inner screen. Pinch to zoom in on details.", systemImage: "iphone.gen3")
                     Label("Open it, turn it to portrait and bend it like a laptop: the desktop sits above the fold, the trackpad below.", systemImage: "laptopcomputer")
                     Label("Pick Full screen or Laptop for each way you hold the phone; Foldside remembers it.", systemImage: "rectangle.on.rectangle")
                 }

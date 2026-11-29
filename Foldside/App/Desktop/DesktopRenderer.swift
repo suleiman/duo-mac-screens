@@ -1,11 +1,12 @@
+import CoreVideo
 import MetalKit
 
-/// Draws the remote framebuffer with Metal. Only dirty rectangles are uploaded,
-/// and zoom/pan is a vertex transform — the drawable always matches the screen,
-/// so zooming in costs nothing extra.
+/// Draws the decoded video with Metal. VideoToolbox hands over IOSurface-backed BGRA
+/// frames that are wrapped as textures without copying, and zoom/pan is a vertex
+/// transform — the drawable always matches the screen, so zooming in costs nothing extra.
 @MainActor
 final class DesktopRenderer: NSObject, MTKViewDelegate {
-    weak var session: RDPSession?
+    weak var session: StreamSession?
     /// Where the desktop sits in the view, in points (may extend past the bounds when zoomed).
     var destinationRect: CGRect = .zero
     /// Use nearest-neighbour sampling when pixels are shown large (crisper text when zoomed).
@@ -16,7 +17,9 @@ final class DesktopRenderer: NSObject, MTKViewDelegate {
     private let pipeline: MTLRenderPipelineState
     private let linearSampler: MTLSamplerState
     private let nearestSampler: MTLSamplerState
+    private var textureCache: CVMetalTextureCache?
     private var texture: MTLTexture?
+    private var cvTexture: CVMetalTexture?
     private var generation: UInt64 = .max
 
     init?(view: MTKView) {
@@ -52,12 +55,14 @@ final class DesktopRenderer: NSObject, MTKViewDelegate {
         s.magFilter = .nearest
         nearestSampler = device.makeSamplerState(descriptor: s)!
         super.init()
+        CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &textureCache)
         view.delegate = self
     }
 
-    /// Forget the texture (e.g. new session) so the next frame is uploaded in full.
+    /// Forget the current texture (e.g. new session).
     func reset() {
         texture = nil
+        cvTexture = nil
         generation = .max
     }
 
@@ -86,32 +91,25 @@ final class DesktopRenderer: NSObject, MTKViewDelegate {
             enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
         enc.endEncoding()
+        // Keep the frame's CVMetalTexture alive until the GPU is done with it.
+        let hold = cvTexture
+        cmd.addCompletedHandler { _ in _ = hold }
         cmd.present(drawable)
         cmd.commit()
     }
 
     private func upload() {
-        guard let session else { return }
-        session.withFrame { f in
-            guard let pixels = f.pixels, f.width > 0, f.height > 0 else { return }
-            let needsNew = texture == nil || f.generation != generation
-                || texture!.width != Int(f.width) || texture!.height != Int(f.height)
-            if needsNew {
-                let d = MTLTextureDescriptor.texture2DDescriptor(
-                    pixelFormat: .bgra8Unorm, width: Int(f.width), height: Int(f.height), mipmapped: false)
-                d.usage = .shaderRead
-                d.storageMode = .shared
-                guard let t = device.makeTexture(descriptor: d) else { return }
-                t.replace(region: MTLRegionMake2D(0, 0, Int(f.width), Int(f.height)), mipmapLevel: 0,
-                          withBytes: pixels, bytesPerRow: Int(f.stride))
-                texture = t
-                generation = f.generation
-            } else if f.dirty_w > 0, f.dirty_h > 0, let texture {
-                let offset = Int(f.dirty_y) * Int(f.stride) + Int(f.dirty_x) * 4
-                texture.replace(region: MTLRegionMake2D(Int(f.dirty_x), Int(f.dirty_y), Int(f.dirty_w), Int(f.dirty_h)),
-                                mipmapLevel: 0, withBytes: pixels.advanced(by: offset), bytesPerRow: Int(f.stride))
-            }
-        }
+        guard let session, let cache = textureCache, let frame = session.latestFrame(),
+              frame.1 != generation else { return }
+        let (buffer, gen) = frame
+        let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+        var cvTex: CVMetalTexture?
+        let status = CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, cache, buffer, nil,
+                                                               .bgra8Unorm, w, h, 0, &cvTex)
+        guard status == kCVReturnSuccess, let cvTex, let tex = CVMetalTextureGetTexture(cvTex) else { return }
+        cvTexture = cvTex
+        texture = tex
+        generation = gen
     }
 
     private static let shaderSource = """
@@ -131,7 +129,7 @@ final class DesktopRenderer: NSObject, MTKViewDelegate {
 
     fragment float4 desktop_fragment(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]],
                                      sampler s [[sampler(0)]]) {
-        return float4(tex.sample(s, in.uv).rgb, 1.0); // RDP's alpha channel is undefined
+        return float4(tex.sample(s, in.uv).rgb, 1.0);
     }
     """
 }

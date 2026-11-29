@@ -27,7 +27,7 @@ final class InputController: ObservableObject {
     enum Latch { case off, once, locked }
 
     @Published private(set) var latches: [Modifier: Latch] = [:]
-    weak var session: RDPSession?
+    weak var session: StreamSession?
 
     /// Physical modifiers currently held on a hardware keyboard (so we don't double-press).
     private var heldHardware: Set<UInt32> = []

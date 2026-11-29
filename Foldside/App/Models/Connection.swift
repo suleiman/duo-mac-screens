@@ -1,65 +1,49 @@
 import Foundation
 
-/// A saved Remote Desktop target. Passwords live in the Keychain, never here.
+/// A saved PC running Sunshine. The pairing certificate lives in the Keychain, not here.
 struct Connection: Identifiable, Codable, Hashable {
-    enum Resolution: Codable, Hashable {
-        /// Follow the size of the view (and re-fit when the phone folds/unfolds).
-        case matchScreen
-        case fixed(width: Int, height: Int)
-    }
-
-    /// How many remote pixels per iOS point when matching the screen.
-    enum Sharpness: String, Codable, CaseIterable, Identifiable {
-        case fast      // 1× — least bandwidth
-        case balanced  // 2×
-        case retina    // native (3× on iPhone)
-        var id: String { rawValue }
-        var label: String {
-            switch self {
-            case .fast: "Fast"
-            case .balanced: "Balanced"
-            case .retina: "Retina"
-            }
-        }
-    }
-
-    enum Quality: String, Codable, CaseIterable, Identifiable {
-        case best, lowBandwidth
-        var id: String { rawValue }
-        var label: String { self == .best ? "Best quality" : "Save bandwidth" }
-    }
-
     var id = UUID()
     var name: String = ""
+    /// Tailscale name, IP address or LAN name; may end in ":port" for Sunshine's HTTP port.
     var host: String = ""
-    var port: Int = 3389
-    var username: String = ""
-    var domain: String = ""
+    var port: Int = 47989
 
-    var resolution: Resolution = .matchScreen
-    var sharpness: Sharpness = .balanced
-    /// Windows UI size relative to iOS UI, in percent (100 = same physical size as iOS text).
-    var textSize: Int = 100
-    var quality: Quality = .best
-    /// nil = default (on). Optional so libraries saved before this field existed still decode.
-    var h264: Bool?
-    var useH264: Bool {
-        get { h264 ?? true }
-        set { h264 = newValue }
-    }
-    var adminSession = false
+    /// Stream size. Sunshine scales the PC's screen to this; it never changes the PC's resolution.
+    var width: Int = 1920
+    var height: Int = 1080
+    var fps: Int = 60
+    /// 0 = pick from resolution and frame rate.
+    var bitrateKbps: Int = 0
+    var preferHEVC = true
+    /// Keep sound on the PC's speakers (the phone doesn't play audio yet).
+    var playAudioOnPC = true
+    /// The Sunshine application to start or rejoin. "Desktop" mirrors the console session.
+    var appName: String = "Desktop"
+
     var defaultInputMode: InputMode = .touch
-
-    var gatewayHost: String = ""
-    var gatewayPort: Int = 443
-    var gatewayUsername: String = ""
-
     var tint: Tint = .teal
     var lastConnected: Date?
 
+    init() {}
+
     var displayName: String { name.isEmpty ? host : name }
 
-    /// Accepts "pc.local", "10.0.0.5:3390", "[fe80::1]:3389".
+    var streamMode: (width: Int, height: Int, fps: Int) {
+        (max(640, width - width % 2), max(360, height - height % 2), [30, 60, 90, 120].contains(fps) ? fps : 60)
+    }
+
+    /// Moonlight's defaults: ~20 Mbps for 1080p60, scaled by pixels and frame rate.
+    static func autoBitrate(width: Int, height: Int, fps: Int) -> Int {
+        let pixels = Double(width * height) / (1920 * 1080)
+        let kbps = 20000 * pixels * Double(fps) / 60
+        return min(150_000, max(4000, Int(kbps / 500) * 500))
+    }
+
+    var effectiveBitrateKbps: Int {
+        bitrateKbps > 0 ? bitrateKbps : Self.autoBitrate(width: streamMode.width, height: streamMode.height, fps: streamMode.fps)
+    }
+
+    /// Accepts "pc.tailnet.ts.net", "100.84.85.86", "10.0.0.5:47989", "[fd7a::1]:47989".
     var endpoint: (host: String, port: Int) {
         let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("["), let close = trimmed.firstIndex(of: "]") {
@@ -73,16 +57,47 @@ struct Connection: Identifiable, Codable, Hashable {
         return (trimmed, port)
     }
 
+    /// Sunshine's web UI, where the pairing PIN is entered.
+    var webUIURL: String {
+        let h = endpoint.host
+        return "https://\(h.contains(":") ? "[\(h)]" : h):\(endpoint.port + 1)"
+    }
+
     enum Tint: String, Codable, CaseIterable, Identifiable {
         case teal, indigo, orange, pink, green, slate
         var id: String { rawValue }
+    }
+
+    // Every field is optional on disk so older libraries (and the RDP-era format) still load.
+    private enum CodingKeys: String, CodingKey {
+        case id, name, host, port, width, height, fps, bitrateKbps, preferHEVC, playAudioOnPC, appName
+        case defaultInputMode, tint, lastConnected
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+        let savedPort = try c.decodeIfPresent(Int.self, forKey: .port) ?? 47989
+        port = savedPort == 3389 ? 47989 : savedPort // RDP-era entries
+        width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 1920
+        height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 1080
+        fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? 60
+        bitrateKbps = try c.decodeIfPresent(Int.self, forKey: .bitrateKbps) ?? 0
+        preferHEVC = try c.decodeIfPresent(Bool.self, forKey: .preferHEVC) ?? true
+        playAudioOnPC = try c.decodeIfPresent(Bool.self, forKey: .playAudioOnPC) ?? true
+        appName = try c.decodeIfPresent(String.self, forKey: .appName) ?? "Desktop"
+        defaultInputMode = (try? c.decodeIfPresent(InputMode.self, forKey: .defaultInputMode)) ?? .touch
+        tint = (try? c.decodeIfPresent(Tint.self, forKey: .tint)) ?? .teal
+        lastConnected = try c.decodeIfPresent(Date.self, forKey: .lastConnected)
     }
 }
 
 enum InputMode: String, Codable, CaseIterable, Identifiable {
     /// Finger is the mouse: tap where you want to click.
     case touch
-    /// Screen is a laptop trackpad driving an on-screen cursor.
+    /// Screen is a laptop trackpad driving the PC's pointer.
     case trackpad
     var id: String { rawValue }
     var label: String { self == .touch ? "Touch" : "Trackpad" }

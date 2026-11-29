@@ -5,34 +5,31 @@ struct ConnectionEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var c: Connection
-    @State private var password = ""
-    @State private var gatewayPassword = ""
     @State private var resolutionChoice: ResolutionChoice
-    @State private var customW = 1920
-    @State private var customH = 1080
+    @State private var autoBitrate: Bool
     @State private var showAdvanced = false
+    @State private var showPairing = false
+    @State private var confirmUnpair = false
     let isNew: Bool
 
     init(connection: Connection, isNew: Bool) {
         _c = State(initialValue: connection)
         self.isNew = isNew
-        switch connection.resolution {
-        case .matchScreen:
-            _resolutionChoice = State(initialValue: .matchScreen)
-        case let .fixed(w, h):
-            let preset = ResolutionChoice.presets.first { $0.size == CGSize(width: w, height: h) }
-            _resolutionChoice = State(initialValue: preset ?? .custom)
-            _customW = State(initialValue: w)
-            _customH = State(initialValue: h)
+        let preset = ResolutionChoice.presets.first {
+            $0.size == CGSize(width: connection.width, height: connection.height)
         }
-        _showAdvanced = State(initialValue: !connection.gatewayHost.isEmpty || connection.adminSession)
+        _resolutionChoice = State(initialValue: preset ?? .custom)
+        _autoBitrate = State(initialValue: connection.bitrateKbps == 0)
+        _showAdvanced = State(initialValue: connection.appName != "Desktop" || connection.port != 47989)
     }
+
+    private var hostIsEmpty: Bool { c.host.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("PC name or IP address", text: $c.host)
+                    TextField("Tailscale name or IP address", text: $c.host)
                         .textContentType(.URL)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
@@ -41,19 +38,28 @@ struct ConnectionEditor: View {
                 } header: {
                     Text("Computer")
                 } footer: {
-                    Text("e.g. DESKTOP-4F2K9, 192.168.1.20 or my-pc.tailnet.ts.net. Add :port for a non-standard port.")
+                    Text("The PC running Sunshine, e.g. my-pc.tailnet.ts.net, 100.101.102.103 or 192.168.1.20.")
                 }
 
-                Section("Sign in") {
-                    TextField("User name or Microsoft account email", text: $c.username)
-                        .textContentType(.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField(isNew ? "Password" : "Password (leave blank to keep)", text: $password)
-                        .textContentType(.password)
-                    TextField("Domain (optional)", text: $c.domain)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                Section {
+                    if store.isPaired(c.id) {
+                        Label("Paired with Sunshine", systemImage: "checkmark.seal.fill")
+                            .foregroundStyle(.green)
+                        Button("Pair again") { showPairing = true }
+                            .disabled(hostIsEmpty)
+                        Button("Forget pairing", role: .destructive) { confirmUnpair = true }
+                    } else {
+                        Button {
+                            showPairing = true
+                        } label: {
+                            Label("Pair with Sunshine…", systemImage: "link.badge.plus")
+                        }
+                        .disabled(hostIsEmpty)
+                    }
+                } header: {
+                    Text("Pairing")
+                } footer: {
+                    Text("Foldside shows a 4-digit PIN; type it into Sunshine's web page on the PC (PIN tab). You only do this once per PC.")
                 }
 
                 Section {
@@ -61,35 +67,41 @@ struct ConnectionEditor: View {
                         ForEach(ResolutionChoice.allCases) { Text($0.label).tag($0) }
                     }
                     if resolutionChoice == .custom {
-                        Stepper("Width  \(customW)", value: $customW, in: 640...7680, step: 16)
-                        Stepper("Height  \(customH)", value: $customH, in: 480...4320, step: 16)
+                        Stepper("Width  \(c.width)", value: $c.width, in: 640...7680, step: 16)
+                        Stepper("Height  \(c.height)", value: $c.height, in: 360...4320, step: 16)
                     }
-                    if resolutionChoice == .matchScreen {
-                        Picker("Sharpness", selection: $c.sharpness) {
-                            ForEach(Connection.Sharpness.allCases) { Text($0.label).tag($0) }
+                    Picker("Frame rate", selection: $c.fps) {
+                        Text("30").tag(30)
+                        Text("60").tag(60)
+                        Text("120").tag(120)
+                    }
+                    .pickerStyle(.segmented)
+                    Toggle("Automatic bitrate", isOn: $autoBitrate)
+                    if !autoBitrate {
+                        VStack(alignment: .leading) {
+                            HStack {
+                                Text("Bitrate")
+                                Spacer()
+                                Text("\(c.bitrateKbps / 1000) Mbps").foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            Slider(value: Binding(get: { Double(max(c.bitrateKbps, 2000)) },
+                                                  set: { c.bitrateKbps = Int($0) }),
+                                   in: 2000...150_000, step: 1000)
                         }
-                        .pickerStyle(.segmented)
                     }
-                    VStack(alignment: .leading) {
-                        HStack {
-                            Text("Text size")
-                            Spacer()
-                            Text("\(c.textSize)%").foregroundStyle(.secondary).monospacedDigit()
-                        }
-                        Slider(value: Binding(get: { Double(c.textSize) }, set: { c.textSize = Int($0) }),
-                               in: 75...200, step: 25)
-                    }
-                    Picker("Quality", selection: $c.quality) {
-                        ForEach(Connection.Quality.allCases) { Text($0.label).tag($0) }
-                    }
-                    Toggle("H.264 video", isOn: $c.useH264)
+                    Toggle("Prefer HEVC (H.265)", isOn: $c.preferHEVC)
                 } header: {
-                    Text("Display")
+                    Text("Stream")
                 } footer: {
-                    Text((resolutionChoice == .matchScreen
-                         ? "Windows resizes to fit your screen, and again when you fold or unfold the phone. Sharpness trades crispness for bandwidth."
-                         : "A fixed size is shown scaled to fit; pinch to zoom.")
-                         + " H.264 is decoded by the phone's video hardware: smoother video and scrolling on less bandwidth. Turn it off if the screen stays black or garbled.")
+                    Text("The PC's own screen is mirrored and keeps its resolution; Sunshine scales it to this size. Pick the PC's aspect ratio to avoid black bars. Automatic bitrate is \(autoBitrateLabel).")
+                }
+
+                Section {
+                    Toggle("Keep sound on the PC", isOn: $c.playAudioOnPC)
+                } header: {
+                    Text("Sound")
+                } footer: {
+                    Text("Foldside doesn't play the PC's audio yet, so sound stays on the PC's speakers by default.")
                 }
 
                 Section("Touch") {
@@ -104,22 +116,14 @@ struct ConnectionEditor: View {
                 }
 
                 Section(isExpanded: $showAdvanced) {
-                    Toggle("Connect to admin/console session", isOn: $c.adminSession)
-                    TextField("Gateway (optional)", text: $c.gatewayHost)
+                    TextField("Sunshine app", text: $c.appName)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    if !c.gatewayHost.isEmpty {
-                        Stepper("Gateway port  \(c.gatewayPort)", value: $c.gatewayPort, in: 1...65535)
-                        TextField("Gateway user (blank = same as above)", text: $c.gatewayUsername)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if !c.gatewayUsername.isEmpty {
-                            SecureField("Gateway password", text: $gatewayPassword)
-                        }
-                    }
+                    Stepper("HTTP port  \(c.port)", value: $c.port, in: 1...65535)
                 } header: {
                     Text("Advanced")
+                } footer: {
+                    Text("“Desktop” mirrors the PC's screen as it is. Sunshine's default port is 47989 (its web UI is on the next port up).")
                 }
             }
             .navigationTitle(isNew ? "Add Computer" : "Edit Computer")
@@ -127,44 +131,62 @@ struct ConnectionEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save)
-                        .disabled(c.host.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("Save", action: save).disabled(hostIsEmpty)
                 }
+            }
+            .sheet(isPresented: $showPairing) {
+                PairingView(connection: normalized)
+                    .environmentObject(store)
+            }
+            .confirmationDialog("Forget the pairing with \(c.displayName)?", isPresented: $confirmUnpair,
+                                titleVisibility: .visible) {
+                Button("Forget pairing", role: .destructive) { store.clearServerCertificate(for: c.id) }
+            } message: {
+                Text("You'll need to pair again before connecting. To revoke this phone on the PC too, remove it in Sunshine's web UI.")
             }
         }
     }
 
-    private func save() {
+    private var autoBitrateLabel: String {
+        let m = normalized.streamMode
+        return "\(Connection.autoBitrate(width: m.width, height: m.height, fps: m.fps) / 1000) Mbps"
+    }
+
+    /// The draft as it would be saved.
+    private var normalized: Connection {
         var out = c
         out.host = c.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch resolutionChoice {
-        case .matchScreen: out.resolution = .matchScreen
-        case .custom: out.resolution = .fixed(width: customW - customW % 2, height: customH)
-        default:
-            let s = resolutionChoice.size
-            out.resolution = .fixed(width: Int(s.width), height: Int(s.height))
+        out.appName = c.appName.trimmingCharacters(in: .whitespaces).isEmpty ? "Desktop" : c.appName
+        if resolutionChoice != .custom {
+            out.width = Int(resolutionChoice.size.width)
+            out.height = Int(resolutionChoice.size.height)
         }
-        // nil = leave Keychain untouched; on a new entry an empty password is fine.
-        store.upsert(out,
-                     password: (isNew || !password.isEmpty) ? password : nil,
-                     gatewayPassword: gatewayPassword.isEmpty ? nil : gatewayPassword)
+        out.width -= out.width % 2
+        out.height -= out.height % 2
+        out.bitrateKbps = autoBitrate ? 0 : max(2000, c.bitrateKbps)
+        return out
+    }
+
+    private func save() {
+        store.upsert(normalized)
         dismiss()
     }
 }
 
 enum ResolutionChoice: String, CaseIterable, Identifiable {
-    case matchScreen, hd720, hdPlus, fullHD, qhd, custom
+    case hd720, hdPlus, fullHD, wuxga, qhd, uhd, custom
     var id: String { rawValue }
 
-    static var presets: [ResolutionChoice] { [.hd720, .hdPlus, .fullHD, .qhd] }
+    static var presets: [ResolutionChoice] { [.hd720, .hdPlus, .fullHD, .wuxga, .qhd, .uhd] }
 
     var label: String {
         switch self {
-        case .matchScreen: "Match this screen"
         case .hd720: "1280 × 720"
         case .hdPlus: "1600 × 900"
         case .fullHD: "1920 × 1080"
+        case .wuxga: "1920 × 1200"
         case .qhd: "2560 × 1440"
+        case .uhd: "3840 × 2160"
         case .custom: "Custom"
         }
     }
@@ -174,8 +196,10 @@ enum ResolutionChoice: String, CaseIterable, Identifiable {
         case .hd720: CGSize(width: 1280, height: 720)
         case .hdPlus: CGSize(width: 1600, height: 900)
         case .fullHD: CGSize(width: 1920, height: 1080)
+        case .wuxga: CGSize(width: 1920, height: 1200)
         case .qhd: CGSize(width: 2560, height: 1440)
-        default: .zero
+        case .uhd: CGSize(width: 3840, height: 2160)
+        case .custom: .zero
         }
     }
 }

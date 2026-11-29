@@ -34,7 +34,7 @@ enum SessionLayout: String, CaseIterable, Identifiable {
 @MainActor
 final class SessionController: ObservableObject {
     let connection: Connection
-    let session: RDPSession
+    let session: StreamSession
     let input: InputController
     let desktopView: DesktopView
     private(set) lazy var keyStrip: KeyStripView = {
@@ -53,7 +53,6 @@ final class SessionController: ObservableObject {
     private weak var store: ConnectionStore?
     private var bag = Set<AnyCancellable>()
     private var started = false
-    private var resizeWork: DispatchWorkItem?
     private var screenSize: CGSize = .zero
     private var wentToBackgroundWhileConnected = false
     private var userDisconnected = false
@@ -61,10 +60,7 @@ final class SessionController: ObservableObject {
     init(connection: Connection, store: ConnectionStore) {
         self.connection = connection
         self.store = store
-        session = RDPSession(connection: connection,
-                             password: store.password(for: connection),
-                             gatewayPassword: store.gatewayPassword(for: connection),
-                             configDirectory: store.supportDirectory.appendingPathComponent("freerdp", isDirectory: true))
+        session = StreamSession(connection: connection, store: store)
         inputMode = connection.defaultInputMode
         let input = InputController()
         self.input = input
@@ -132,58 +128,14 @@ final class SessionController: ObservableObject {
         if l == .laptop { setKeyboard(visible: false) }
     }
 
-    // MARK: Resolution
+    // MARK: Stream
 
+    /// The stream is a fixed size (Sunshine scales the PC's screen to it), so layout
+    /// changes only refit the picture; the first layout pass starts the connection.
     private func desktopAreaChanged(_ size: CGSize) {
-        if !started {
-            started = true
-            let (px, scale) = remoteGeometry(for: size)
-            session.connect(pixelSize: px, scalePercent: scale)
-            return
-        }
-        guard connection.resolution == .matchScreen, session.phase == .connected else { return }
-        // Folding/unfolding fires several layout passes; wait for it to settle.
-        resizeWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            let (px, scale) = self.remoteGeometry(for: size)
-            self.session.requestResize(pixelSize: px, scalePercent: scale)
-        }
-        resizeWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
-    }
-
-    /// Remote pixel size + Windows scale (%) for a desktop area in points.
-    func remoteGeometry(for points: CGSize) -> (CGSize, Int) {
-        let textScale = CGFloat(connection.textSize) / 100
-        switch connection.resolution {
-        case let .fixed(w, h):
-            return (CGSize(width: w, height: h), roundScale(100 * textScale))
-        case .matchScreen:
-            let screenScale = desktopView.window?.screen.scale ?? desktopView.traitCollection.displayScale
-            var k: CGFloat
-            switch connection.sharpness {
-            case .fast: k = 1
-            case .balanced: k = min(2, screenScale)
-            case .retina: k = screenScale
-            }
-            // Stay within what Windows and the link can comfortably handle.
-            let maxSide: CGFloat = 3840, maxArea: CGFloat = 3840 * 2400
-            while k > 1, max(points.width, points.height) * k > maxSide || points.width * points.height * k * k > maxArea {
-                k -= 0.25
-            }
-            var w = (points.width * k).rounded(.down), h = (points.height * k).rounded(.down)
-            w -= w.truncatingRemainder(dividingBy: 2)
-            w = max(w, 640); h = max(h, 480)
-            // On a phone screen, 1× text would be microscopic; match iOS's physical text size.
-            let scale = roundScale(k * 100 * textScale)
-            return (CGSize(width: w, height: h), scale)
-        }
-    }
-
-    private func roundScale(_ s: CGFloat) -> Int {
-        let steps = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500]
-        return steps.min(by: { abs(CGFloat($0) - s) < abs(CGFloat($1) - s) }) ?? 100
+        guard !started, size.width > 0, size.height > 0 else { return }
+        started = true
+        session.connect()
     }
 
     // MARK: Keyboard
@@ -198,7 +150,7 @@ final class SessionController: ObservableObject {
 
     // MARK: Lifecycle
 
-    private func phaseChanged(_ phase: RDPSession.Phase) {
+    private func phaseChanged(_ phase: StreamSession.Phase) {
         switch phase {
         case .connected:
             store?.markConnected(connection.id)
@@ -215,12 +167,10 @@ final class SessionController: ObservableObject {
             saveThumbnail()
             input.releaseHardwareKeys()
             wentToBackgroundWhileConnected = session.phase == .connected
-            session.setSuppressOutput(true)
+            if wentToBackgroundWhileConnected { session.pauseForBackground() }
         case .active:
-            if session.phase == .connected {
-                session.setSuppressOutput(false)
-            } else if wentToBackgroundWhileConnected && !userDisconnected {
-                // iOS dropped the socket while we were away — pick up where we left off.
+            if wentToBackgroundWhileConnected && !userDisconnected && !session.phase.isActive {
+                // The stream was ended for the background; rejoin the same desktop.
                 reconnect()
             }
             wentToBackgroundWhileConnected = false
@@ -230,10 +180,9 @@ final class SessionController: ObservableObject {
 
     func reconnect() {
         userDisconnected = false
-        let size = desktopView.bounds.size
-        let (px, scale) = remoteGeometry(for: size == .zero ? CGSize(width: 1024, height: 768) : size)
+        started = true
         desktopView.resetZoom()
-        session.connect(pixelSize: px, scalePercent: scale)
+        session.connect()
     }
 
     func disconnect() {

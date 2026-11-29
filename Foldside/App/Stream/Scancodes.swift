@@ -1,6 +1,7 @@
 import UIKit
 
-/// PC/AT set-1 scancodes as RDP expects them. Bit 0x100 marks "extended" (E0) keys.
+/// PC/AT set-1 scancodes (the app's internal key codes). Bit 0x100 marks "extended" (E0) keys.
+/// They are translated to Windows virtual-key codes for GameStream in `VirtualKeys.swift`.
 enum Scancode {
     static let escape: UInt32 = 0x01
     static let backspace: UInt32 = 0x0E
@@ -28,7 +29,7 @@ enum Scancode {
     static let left: UInt32 = 0x14B
     static let right: UInt32 = 0x14D
     static let printScreen: UInt32 = 0x137
-    static let pause: UInt32 = 0x146 // RDP_SCANCODE_PAUSE; the bridge sends the special Pause sequence
+    static let pause: UInt32 = 0x146
 
     static func function(_ n: Int) -> UInt32 {
         switch n {
