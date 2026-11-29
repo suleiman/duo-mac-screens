@@ -74,6 +74,10 @@ targets:
         DEVELOPMENT_TEAM: ""
     dependencies:
       - sdk: Metal.framework
+      # FreeRDP's H.264 backend on Apple platforms uses VideoToolbox/CoreMedia.
+      - sdk: VideoToolbox.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
       - sdk: MetalKit.framework
       - sdk: QuartzCore.framework
       - sdk: Security.framework
