@@ -127,6 +127,7 @@ int main(int argc, char** argv)
 	p.prefer_quality = true;
 	p.config_dir = cfg;
 	p.client_name = "Foldside-Test";
+	p.h264 = true; // must be harmless when the build has no H.264 backend (Linux CI)
 
 	if (!rdp_bridge_connect(b, &p))
 	{

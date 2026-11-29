@@ -41,6 +41,12 @@ struct Connection: Identifiable, Codable, Hashable {
     /// Windows UI size relative to iOS UI, in percent (100 = same physical size as iOS text).
     var textSize: Int = 100
     var quality: Quality = .best
+    /// nil = default (on). Optional so libraries saved before this field existed still decode.
+    var h264: Bool?
+    var useH264: Bool {
+        get { h264 ?? true }
+        set { h264 = newValue }
+    }
     var adminSession = false
     var defaultInputMode: InputMode = .touch
 

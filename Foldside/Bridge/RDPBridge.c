@@ -694,9 +694,12 @@ static bool apply_settings(RDPBridge* b, rdpSettings* settings)
 	SET_BOOL(FreeRDP_SupportGraphicsPipeline, TRUE);
 	SET_BOOL(FreeRDP_GfxProgressive, TRUE);
 	SET_BOOL(FreeRDP_RemoteFxCodec, TRUE);
-	// H.264 needs a decoder we don't ship (no FFmpeg/OpenH264 on iOS build).
-	SET_BOOL(FreeRDP_GfxH264, FALSE);
-	SET_BOOL(FreeRDP_GfxAVC444, FALSE);
+	// H.264 is decoded by VideoToolbox (hardware) in the iOS build. FreeRDP only probes
+	// for a decoder at runtime with dynamically loaded backends, so the app exposes a
+	// per-connection switch as the fallback. AVC444 keeps text sharp (full chroma).
+	SET_BOOL(FreeRDP_GfxH264, p->h264 ? TRUE : FALSE);
+	SET_BOOL(FreeRDP_GfxAVC444, p->h264 ? TRUE : FALSE);
+	SET_BOOL(FreeRDP_GfxAVC444v2, p->h264 ? TRUE : FALSE);
 
 	SET_BOOL(FreeRDP_SupportDisplayControl, p->dynamic_resolution ? TRUE : FALSE);
 	SET_BOOL(FreeRDP_DynamicResolutionUpdate, p->dynamic_resolution ? TRUE : FALSE);

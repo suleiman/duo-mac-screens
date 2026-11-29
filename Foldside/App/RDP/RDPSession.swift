@@ -106,6 +106,7 @@ final class RDPSession: ObservableObject {
         p.scale_percent = UInt32(clamping: scalePercent)
         p.dynamic_resolution = connection.resolution == .matchScreen
         p.prefer_quality = connection.quality == .best
+        p.h264 = connection.useH264
         p.admin_session = connection.adminSession
         p.config_dir = strings.add(configDirectory.path)
         p.client_name = strings.add(String(UIDevice.current.name.prefix(15)))

@@ -82,12 +82,14 @@ struct ConnectionEditor: View {
                     Picker("Quality", selection: $c.quality) {
                         ForEach(Connection.Quality.allCases) { Text($0.label).tag($0) }
                     }
+                    Toggle("H.264 video", isOn: $c.useH264)
                 } header: {
                     Text("Display")
                 } footer: {
-                    Text(resolutionChoice == .matchScreen
+                    Text((resolutionChoice == .matchScreen
                          ? "Windows resizes to fit your screen, and again when you fold or unfold the phone. Sharpness trades crispness for bandwidth."
                          : "A fixed size is shown scaled to fit; pinch to zoom.")
+                         + " H.264 is decoded by the phone's video hardware: smoother video and scrolling on less bandwidth. Turn it off if the screen stays black or garbled.")
                 }
 
                 Section("Touch") {

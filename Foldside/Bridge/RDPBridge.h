@@ -94,6 +94,8 @@ typedef struct {
 	const char* gateway_username; // NULL/empty => reuse session credentials
 	const char* gateway_password;
 	const char* gateway_domain;
+	bool h264;               // advertise H.264 (AVC420 + AVC444) in the graphics pipeline;
+	                         // decoded in hardware by VideoToolbox on iOS
 } RDPConnectParams;
 
 typedef struct {

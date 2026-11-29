@@ -53,8 +53,8 @@ Everything is encoded in `Foldside/App/Models/DuoSpec.swift`.
 - Trust-on-first-use certificate check showing the fingerprint, with a loud warning if the
   certificate later changes.
 - Passwords stored in the Keychain (this device only).
-- The GFX pipeline with RemoteFX/progressive codecs, and Metal rendering that uploads
-  only the changed rectangles.
+- The GFX pipeline with hardware H.264 (AVC420/AVC444 via VideoToolbox) or
+  RemoteFX/progressive, and Metal rendering that uploads only the changed rectangles.
 - When the app returns from the background it reconnects, and it pauses screen updates while
   in the background.
 - A library of saved computers with live thumbnails.
@@ -131,8 +131,9 @@ forward port 3389 to the internet.
 
 - No sound, clipboard sync, or drive redirection yet. The FreeRDP channels exist and
   are switched off in `build-deps-ios.sh` to keep the first build small.
-- No H.264/AVC444, because the iOS build doesn't ship a decoder. RemoteFX and progressive
-  codecs are used instead. Hooking up VideoToolbox would add H.264.
+- H.264 (AVC420 and AVC444) is decoded in hardware by VideoToolbox and is on by default.
+  FreeRDP can't check for the decoder at runtime in a static build, so each computer has an
+  **H.264 video** switch in its settings. Turn it off to fall back to RemoteFX/progressive.
 - iOS doesn't expose the hinge angle, so Foldside can't tell "open flat" from
   "half-closed". It infers folded or unfolded from the screen size, defaults to the
   sensible layout, and remembers your choice for each posture and orientation.
