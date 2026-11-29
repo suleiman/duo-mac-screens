@@ -2,16 +2,23 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// How the phone is being held. iOS has no public hinge-angle API, so we infer
-/// "folded" vs "unfolded" from the screen size and let the user pick a layout
-/// for each posture + orientation, which we remember.
+/// How the device is being held. iOS has no public hinge-angle API, so on iPhone Duo
+/// we infer folded vs unfolded from the screen size (see `DuoSpec`), pick a sensible
+/// default layout, and remember whatever the user chooses per posture + orientation.
 enum Posture: String {
-    case folded    // outer (cover) screen — phone-sized
-    case unfolded  // inner screen — small-tablet-sized
+    case folded    // iPhone Duo cover screen (466 × 678 pt), or any regular iPhone
+    case unfolded  // iPhone Duo inner screen (626 × 890 pt) — has a hinge across the middle
+    case tablet    // iPad — big screen, no hinge
 
-    init(screenSize: CGSize) {
-        self = min(screenSize.width, screenSize.height) >= 600 ? .unfolded : .folded
+    init(screenSize: CGSize, idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom) {
+        if idiom == .pad {
+            self = .tablet
+        } else {
+            self = min(screenSize.width, screenSize.height) >= DuoSpec.unfoldedMinSidePoints ? .unfolded : .folded
+        }
     }
+
+    var hasHinge: Bool { self == .unfolded }
 }
 
 enum SessionLayout: String, CaseIterable, Identifiable {
@@ -96,7 +103,22 @@ final class SessionController: ObservableObject {
         let newPosture = Posture(screenSize: size)
         posture = newPosture
         let remembered = UserDefaults.standard.string(forKey: layoutKey).flatMap(SessionLayout.init(rawValue:))
-        withAnimation(.snappy) { layout = remembered ?? .full }
+        withAnimation(.snappy) { layout = remembered ?? defaultLayout }
+    }
+
+    /// Open + portrait puts the Duo's fold horizontally across the middle: that's how you
+    /// hold it half-closed like a laptop, so start there. Everything else starts full screen.
+    private var defaultLayout: SessionLayout {
+        posture == .unfolded && screenSize.height > screenSize.width ? .laptop : .full
+    }
+
+    /// Height of the trackpad deck in Laptop layout. On an unfolded Duo the split sits
+    /// exactly on the hinge so nothing important is drawn across the fold.
+    func deckHeight(for size: CGSize) -> CGFloat {
+        if posture.hasHinge, DuoSpec.hinge(in: size).axis == .horizontal {
+            return size.height - DuoSpec.hinge(in: size).position
+        }
+        return max(220, size.height * 0.46)
     }
 
     private var layoutKey: String {

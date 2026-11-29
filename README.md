@@ -1,9 +1,27 @@
 # Foldside
 
-A Remote Desktop (RDP) client for iPhone, designed around foldable iPhones: a
-phone-sized cover screen and a small-tablet inner screen. It connects straight to a
-Windows PC on port 3389 using the open-source [FreeRDP 3](https://github.com/FreeRDP/FreeRDP)
-engine, with no relay server and no account.
+A Remote Desktop (RDP) client built for **iPhone Duo**. It also works on any iPhone or iPad.
+It connects straight to a Windows PC on port 3389 using the open-source
+[FreeRDP 3](https://github.com/FreeRDP/FreeRDP) engine, with no relay server and no account.
+
+## Built to iPhone Duo's displays
+
+| Screen | Diagonal | Pixels | Density | Points (@3×) |
+|---|---|---|---|---|
+| Inner (open) | 7.6″ (7.58″ as a rectangle) | 1878 × 2670 | 430 ppi | 626 × 890 |
+| Cover (closed) | 5.4″ (5.36″ as a rectangle) | 1398 × 2034 | 460 ppi | 466 × 678 |
+
+Source: [Apple Tech Specs](https://support.apple.com/en-us/148588). The point sizes assume 3×
+scale. Each half of the inner panel is about the size of the cover screen, which puts the hinge
+across the middle of the long side. That is inferred from the geometry, not documented by Apple.
+Everything is encoded in `Foldside/App/Models/DuoSpec.swift`.
+
+| How you hold it | What Foldside does |
+|---|---|
+| Closed (cover, 466 × 678 pt) | Full-screen desktop, sized to the cover screen |
+| Open like a book (890 × 626 pt landscape) | Full-screen desktop up to native 2670 × 1878 px (Retina) |
+| Open, turned to portrait, half-closed (626 × 890 pt) | **Laptop layout by default**: desktop above the fold, trackpad and keys below, split exactly at the hinge |
+| iPad | Treated as a tablet with no hinge; full screen by default |
 
 ## What it does
 
@@ -115,8 +133,9 @@ forward port 3389 to the internet.
   are switched off in `build-deps-ios.sh` to keep the first build small.
 - No H.264/AVC444, because the iOS build doesn't ship a decoder. RemoteFX and progressive
   codecs are used instead. Hooking up VideoToolbox would add H.264.
-- Foldable posture is inferred from screen size. If Apple publishes a hinge API, the
-  layout memory can switch automatically.
+- iOS doesn't expose the hinge angle, so Foldside can't tell "open flat" from
+  "half-closed". It infers folded or unfolded from the screen size, defaults to the
+  sensible layout, and remembers your choice for each posture and orientation.
 
 ## License
 

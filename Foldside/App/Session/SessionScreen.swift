@@ -21,7 +21,7 @@ struct SessionScreen: View {
 
                 if controller.layout == .laptop {
                     TrackpadDeck(controller: controller)
-                        .frame(height: max(220, geo.size.height * 0.46))
+                        .frame(height: controller.deckHeight(for: geo.size))
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -208,9 +208,10 @@ struct GestureHelpView: View {
                     help("arrow.up.and.down.and.arrow.left.and.right", "Three-finger drag", "Move around when zoomed")
                     help("keyboard", "Three-finger tap", "Show or hide the keyboard")
                 }
-                Section("On a foldable") {
-                    Label("Folding or unfolding resizes the Windows desktop to fit the screen you're using.", systemImage: "iphone.gen3")
-                    Label("Pick Full screen or Laptop for each way you hold the phone; Foldside remembers it.", systemImage: "laptopcomputer")
+                Section("On iPhone Duo") {
+                    Label("Folding or unfolding resizes the Windows desktop to fit the 5.4″ cover or the 7.6″ inner screen.", systemImage: "iphone.gen3")
+                    Label("Open it, turn it to portrait and bend it like a laptop: the desktop sits above the fold, the trackpad below.", systemImage: "laptopcomputer")
+                    Label("Pick Full screen or Laptop for each way you hold the phone; Foldside remembers it.", systemImage: "rectangle.on.rectangle")
                 }
             }
             .navigationTitle("Gestures")

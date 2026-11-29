@@ -94,7 +94,7 @@ struct ControlDock: View {
                     }
                     Section {
                         if controller.remoteResolution != .zero {
-                            Text("\(Int(controller.remoteResolution.width)) × \(Int(controller.remoteResolution.height)) · \(controller.posture == .unfolded ? "Unfolded" : "Folded")")
+                            Text("\(Int(controller.remoteResolution.width)) × \(Int(controller.remoteResolution.height)) · \(controller.posture == .unfolded ? "Unfolded" : controller.posture == .tablet ? "iPad" : "Folded")")
                         }
                         Button { showGestureHelp = true } label: { Label("Gestures", systemImage: "hand.wave") }
                         Button(role: .destructive, action: onClose) { Label("Disconnect", systemImage: "xmark.circle") }
