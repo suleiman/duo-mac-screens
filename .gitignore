@@ -1,0 +1,9 @@
+.deps/
+Vendor/
+build/
+DerivedData/
+*.xcodeproj/
+*.ipa
+Payload/
+.DS_Store
+xcuserdata/

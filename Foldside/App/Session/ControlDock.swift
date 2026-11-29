@@ -1,0 +1,163 @@
+import SwiftUI
+
+/// Floating session controls. Drag it to any edge (it snaps and remembers);
+/// tap the grip to tuck it away into a small tab.
+struct ControlDock: View {
+    @ObservedObject var controller: SessionController
+    @Binding var showGestureHelp: Bool
+    let onClose: () -> Void
+
+    @AppStorage("dock.anchor") private var anchorRaw = DockAnchor.bottomCenter.rawValue
+    @AppStorage("dock.collapsed") private var collapsed = false
+    @GestureState private var drag: CGSize = .zero
+
+    private var anchor: DockAnchor { DockAnchor(rawValue: anchorRaw) ?? .bottomCenter }
+
+    var body: some View {
+        GeometryReader { geo in
+            let inset = EdgeInsets(top: max(geo.safeAreaInsets.top, 14), leading: max(geo.safeAreaInsets.leading, 14),
+                                   bottom: max(geo.safeAreaInsets.bottom, 14), trailing: max(geo.safeAreaInsets.trailing, 14))
+            dock
+                .offset(drag)
+                .gesture(
+                    DragGesture(minimumDistance: 8, coordinateSpace: .named("dockSpace"))
+                        .updating($drag) { v, s, _ in s = v.translation }
+                        .onEnded { v in
+                            let p = v.location
+                            let col = p.x < geo.size.width / 3 ? 0 : (p.x > geo.size.width * 2 / 3 ? 2 : 1)
+                            let row = p.y < geo.size.height / 2 ? 0 : 1
+                            withAnimation(.snappy) { anchorRaw = DockAnchor(row: row, col: col).rawValue }
+                        }
+                )
+                .padding(inset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: anchor.alignment)
+                .animation(.snappy, value: collapsed)
+        }
+        .coordinateSpace(name: "dockSpace")
+    }
+
+    @ViewBuilder private var dock: some View {
+        if collapsed {
+            Button { collapsed = false } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .bold))
+                    .frame(width: 44, height: 28)
+            }
+            .buttonStyle(DockButtonStyle(active: false))
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+            .accessibilityLabel("Show controls")
+        } else {
+            HStack(spacing: 2) {
+                Button { collapsed = true } label: {
+                    Image(systemName: "chevron.compact.down").frame(width: 22, height: 40)
+                }
+                .buttonStyle(DockButtonStyle(active: false))
+                .accessibilityLabel("Hide controls")
+
+                dockButton(controller.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard",
+                           "Keyboard", active: controller.keyboardVisible) { controller.toggleKeyboard() }
+
+                dockButton(controller.inputMode == .trackpad ? "rectangle.and.hand.point.up.left.filled" : "hand.point.up.left.fill",
+                           controller.inputMode == .trackpad ? "Trackpad mode" : "Touch mode",
+                           active: controller.inputMode == .trackpad) {
+                    controller.inputMode = controller.inputMode == .touch ? .trackpad : .touch
+                }
+
+                dockButton("laptopcomputer", "Laptop layout", active: controller.layout == .laptop) {
+                    controller.setLayout(controller.layout == .laptop ? .full : .laptop)
+                }
+
+                if controller.zoom > 1.01 {
+                    dockButton("arrow.down.right.and.arrow.up.left", "Fit to screen", active: false) {
+                        controller.resetZoom()
+                    }
+                }
+
+                Menu {
+                    Section("Send") {
+                        Button { controller.session.ctrlAltDel() } label: { Label("Ctrl + Alt + Del", systemImage: "lock") }
+                        Button { controller.sendWindowsKey() } label: { Label("Windows key (Start)", systemImage: "square.grid.2x2") }
+                        Button { controller.sendTaskManager() } label: { Label("Task Manager", systemImage: "chart.bar.doc.horizontal") }
+                        Button { controller.sendCombo([Scancode.lwin], 0x20) } label: { Label("Show desktop (Win+D)", systemImage: "menubar.dock.rectangle") }
+                        Button { controller.sendCombo([Scancode.lalt], Scancode.tab) } label: { Label("Switch window (Alt+Tab)", systemImage: "rectangle.on.rectangle") }
+                        Button { controller.sendCombo([Scancode.lwin, Scancode.lshift], 0x1F) } label: { Label("Snip (Win+Shift+S)", systemImage: "scissors") }
+                    }
+                    Section("View") {
+                        Picker("Layout", selection: Binding(get: { controller.layout }, set: { controller.setLayout($0) })) {
+                            ForEach(SessionLayout.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
+                        }
+                        Picker("Input", selection: $controller.inputMode) {
+                            ForEach(InputMode.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
+                        }
+                        Button { controller.resetZoom() } label: { Label("Fit to screen", systemImage: "arrow.down.right.and.arrow.up.left") }
+                    }
+                    Section {
+                        if controller.remoteResolution != .zero {
+                            Text("\(Int(controller.remoteResolution.width)) × \(Int(controller.remoteResolution.height)) · \(controller.posture == .unfolded ? "Unfolded" : "Folded")")
+                        }
+                        Button { showGestureHelp = true } label: { Label("Gestures", systemImage: "hand.wave") }
+                        Button(role: .destructive, action: onClose) { Label("Disconnect", systemImage: "xmark.circle") }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.system(size: 18, weight: .semibold))
+                        .frame(width: 44, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(.white)
+                .accessibilityLabel("More")
+
+                dockButton("xmark", "Disconnect", active: false, action: onClose)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+            .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+        }
+    }
+
+    private func dockButton(_ symbol: String, _ label: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: 44, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(DockButtonStyle(active: active))
+        .accessibilityLabel(label)
+    }
+}
+
+private struct DockButtonStyle: ButtonStyle {
+    let active: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(active ? Color.black : Color.white)
+            .background {
+                if active {
+                    Capsule().fill(Color.accentColor).padding(2)
+                } else if configuration.isPressed {
+                    Capsule().fill(Color.white.opacity(0.18)).padding(2)
+                }
+            }
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+    }
+}
+
+enum DockAnchor: Int {
+    case topLeading, topCenter, topTrailing, bottomLeading, bottomCenter, bottomTrailing
+
+    init(row: Int, col: Int) { self = DockAnchor(rawValue: row * 3 + col) ?? .bottomCenter }
+
+    var alignment: Alignment {
+        switch self {
+        case .topLeading: .topLeading
+        case .topCenter: .top
+        case .topTrailing: .topTrailing
+        case .bottomLeading: .bottomLeading
+        case .bottomCenter: .bottom
+        case .bottomTrailing: .bottomTrailing
+        }
+    }
+}

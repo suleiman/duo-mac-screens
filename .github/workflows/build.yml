@@ -1,0 +1,67 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  FREERDP_VERSION: "3.33.1"
+  OPENSSL_VERSION: "3.6.5"
+
+jobs:
+  bridge-test:
+    name: RDP bridge integration test (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libssl-dev zlib1g-dev
+      - uses: actions/cache@v4
+        with:
+          path: .deps/linux/prefix
+          key: freerdp-linux-${{ env.FREERDP_VERSION }}-${{ hashFiles('scripts/test-bridge-linux.sh') }}
+      - name: Build FreeRDP + run bridge test
+        run: scripts/test-bridge-linux.sh
+
+  ios:
+    name: iOS app (unsigned .ipa)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)" && xcodebuild -version
+      - name: Install tools
+        run: brew install xcodegen ninja || true
+      - uses: actions/cache@v4
+        id: deps
+        with:
+          path: Vendor
+          key: ios-deps-${{ env.FREERDP_VERSION }}-${{ env.OPENSSL_VERSION }}-${{ hashFiles('scripts/build-deps-ios.sh') }}
+      - name: Build OpenSSL + FreeRDP for iOS
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: scripts/build-deps-ios.sh
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build app
+        run: |
+          set -o pipefail
+          xcodebuild -project Foldside.xcodeproj -scheme Foldside -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tee xcodebuild.log | grep -E "error:|warning: .*Foldside|BUILD" || true
+          test -d build/Build/Products/Release-iphoneos/Foldside.app
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Foldside.app Payload/
+          zip -qry Foldside-unsigned.ipa Payload
+          ls -lh Foldside-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Foldside-unsigned-ipa
+          path: Foldside-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xcodebuild-log
+          path: xcodebuild.log
