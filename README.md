@@ -79,7 +79,8 @@ project.yml                       XcodeGen spec (the .xcodeproj is generated)
 
 1. Push this repo to GitHub (it can be private). The **Build** workflow runs on
    every push. The first run takes about 15 minutes; later runs reuse the cached dependencies.
-2. Open the run and download the **Foldside-unsigned-ipa** artifact.
+2. Download `Foldside-unsigned.ipa` from the repo's **Releases → Foldside (latest build)**.
+   Every push to `main` updates it.
 3. On your Windows PC, install [Sideloadly](https://sideloadly.io). Plug in the iPhone,
    drag in `Foldside-unsigned.ipa` and sign in with your Apple ID.
    - With a free Apple ID the app must be re-signed every 7 days. With a paid Apple

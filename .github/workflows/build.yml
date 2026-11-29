@@ -27,6 +27,8 @@ jobs:
   ios:
     name: iOS app (unsigned .ipa)
     runs-on: macos-15
+    permissions:
+      contents: write   # to publish the rolling "latest" release
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
@@ -72,3 +74,15 @@ jobs:
         with:
           name: xcodebuild-log
           path: xcodebuild.log
+      - name: Publish to the "latest" release
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Built from ${GITHUB_SHA::7}. Unsigned — install with Sideloadly (it signs with your Apple ID)."
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest Foldside-unsigned.ipa --clobber
+            gh release edit latest --notes "$NOTES" --target "$GITHUB_SHA"
+          else
+            gh release create latest Foldside-unsigned.ipa --title "Foldside (latest build)" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi
