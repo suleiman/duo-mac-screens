@@ -12,7 +12,8 @@ struct ControlDock: View {
     @AppStorage("dock.anchor") private var fullAnchorRaw = DockAnchor.bottomCenter.rawValue
     @AppStorage("dock.anchor.laptop") private var laptopAnchorRaw = DockAnchor.topTrailing.rawValue
     @AppStorage("dock.collapsed") private var collapsed = false
-    @AppStorage(Skin.storageKey) private var skinRaw = Skin.graphite.rawValue
+    @AppStorage(Skin.storageKey) private var skinRaw = Skin.charcoal.rawValue
+    @AppStorage(KeySounds.enabledKey) private var keySounds = true
     @GestureState private var drag: CGSize = .zero
 
     private var anchorRaw: Int {
@@ -113,6 +114,7 @@ struct ControlDock: View {
                         Picker("Laptop look", selection: $skinRaw) {
                             ForEach(Skin.allCases) { Text($0.label).tag($0.rawValue) }
                         }
+                        Toggle(isOn: $keySounds) { Label("Key sounds", systemImage: "speaker.wave.2") }
                         Picker("Input", selection: $controller.inputMode) {
                             ForEach(InputMode.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
                         }

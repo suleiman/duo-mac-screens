@@ -33,10 +33,15 @@ Everything is encoded in `Foldside/App/Models/DuoSpec.swift`.
   keyboard and a trackpad between palm rests fill the bottom half, split exactly at the hinge.
   Hold the open phone half-folded and it works like a tiny laptop. It is the default whenever
   a phone is held in portrait.
-- **On-screen keyboard.** Real key-down/key-up events with multi-touch and auto-repeat.
+- **On-screen keyboard.** A compact 98% board with a number pad: function row with mute and
+  volume keys, a volume knob (slide on it to turn, tap to mute), Home, End, Print Screen (yellow)
+  and Delete (coral). Real key-down/key-up events with multi-touch and auto-repeat.
   Ctrl, Alt, Shift and Win are sticky (tap once for the next key, twice to lock).
   Fn turns the arrows into Home/End/PgUp/PgDn and Backspace into Delete.
-- **Looks.** Graphite, Silver or Retro, from the session's ⋯ menu (Laptop look).
+- **Key sounds.** A mechanical click and thock on every key, synthesized in the app (no sound
+  files); deeper with stabilizer rattle on the space bar. Follows the silent switch; turn it off
+  under ⋯ → Key sounds.
+- **Looks.** Charcoal (default), Graphite, Silver or Retro, from the session's ⋯ menu (Laptop look).
 - **Closed lid on the cover screen.** Close the phone during a session and the cover screen
   shows the back of the laptop's lid with a glowing emblem, the computer's name and the
   connection state. Foldside tells the two screens apart by their panel sizes.

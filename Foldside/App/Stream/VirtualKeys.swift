@@ -54,6 +54,7 @@ enum VirtualKey {
         // Extended (E0) keys
         t[0x11C] = 0x0D                // keypad Enter
         t[0x11D] = rcontrol
+        t[0x120] = 0xAD; t[0x12E] = 0xAE; t[0x130] = 0xAF // Volume mute, down, up
         t[0x135] = 0x6F                // keypad /
         t[0x137] = 0x2C                // Print Screen
         t[0x138] = rmenu

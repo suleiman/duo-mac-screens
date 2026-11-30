@@ -7,9 +7,9 @@ struct SessionScreen: View {
     @State private var showGestureHelp = false
     @State private var showPairing = false
     @State private var showLog = false
-    @AppStorage(Skin.storageKey) private var skinRaw = Skin.graphite.rawValue
+    @AppStorage(Skin.storageKey) private var skinRaw = Skin.charcoal.rawValue
 
-    private var skin: Skin { Skin(rawValue: skinRaw) ?? .graphite }
+    private var skin: Skin { Skin(rawValue: skinRaw) ?? .charcoal }
     private let store: ConnectionStore
 
     init(connection: Connection, store: ConnectionStore) {

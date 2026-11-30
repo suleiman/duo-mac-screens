@@ -30,6 +30,10 @@ enum Scancode {
     static let right: UInt32 = 0x14D
     static let printScreen: UInt32 = 0x137
     static let pause: UInt32 = 0x146
+    static let volumeMute: UInt32 = 0x120
+    static let volumeDown: UInt32 = 0x12E
+    static let volumeUp: UInt32 = 0x130
+    static let numLock: UInt32 = 0x45
 
     static func function(_ n: Int) -> UInt32 {
         switch n {
