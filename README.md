@@ -21,7 +21,7 @@ Everything is encoded in `Foldside/App/Models/DuoSpec.swift`.
 
 | How you hold it | What Foldside does |
 |---|---|
-| Closed (cover, 466 × 678 pt) | Full-screen desktop, sized to the cover screen |
+| Closed (cover, 466 × 678 pt) | The back of a closed laptop lid; the session keeps running, and opening the phone goes straight back to the laptop |
 | Open like a book (890 × 626 pt landscape) | Full-screen desktop up to native 2670 × 1878 px (Retina) |
 | Open, turned to portrait, half-closed (626 × 890 pt) | **Laptop layout by default**: the PC's screen in the lid above the fold, a full keyboard and trackpad below, split exactly at the hinge |
 | iPad | Treated as a tablet with no hinge; full screen by default |
@@ -37,6 +37,12 @@ Everything is encoded in `Foldside/App/Models/DuoSpec.swift`.
   Ctrl, Alt, Shift and Win are sticky (tap once for the next key, twice to lock).
   Fn turns the arrows into Home/End/PgUp/PgDn and Backspace into Delete.
 - **Looks.** Graphite, Silver or Retro, from the session's ⋯ menu (Laptop look).
+- **Closed lid on the cover screen.** Close the phone during a session and the cover screen
+  shows the back of the laptop's lid with a glowing emblem, the computer's name and the
+  connection state. Foldside tells the two screens apart by their panel sizes.
+- **Full-screen on both Duo screens.** iPhone Duo runs iOS 27; iOS letterboxes apps built
+  with an older SDK, so CI records iOS 27.3 as the app's SDK (see `STAMP_SDK_VERSION` in
+  the workflow) until hosted runners ship the iOS 27 SDK.
 - **Refits on fold/unfold.** The stream keeps its size (Sunshine scales the PC's screen to
   it; the PC's own resolution never changes), and Foldside refits it to the cover or inner
   screen. Pinch to zoom up to 6×.

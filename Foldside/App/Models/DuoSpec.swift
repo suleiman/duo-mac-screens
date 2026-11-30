@@ -21,6 +21,12 @@ enum DuoSpec {
     /// Short side of the cover screen is ~466 pt and of the inner screen ~626 pt; split the difference.
     static let unfoldedMinSidePoints: CGFloat = 560
 
+    /// Whether a screen's native pixel size is this panel, in either orientation.
+    static func matches(_ pixels: CGSize, _ panel: CGSize) -> Bool {
+        let a = (min(pixels.width, pixels.height), max(pixels.width, pixels.height))
+        return abs(a.0 - panel.width) <= 8 && abs(a.1 - panel.height) <= 8
+    }
+
     /// Inner screen in points at the given scale (3× on shipping hardware).
     static func innerPoints(scale: CGFloat = 3) -> CGSize {
         CGSize(width: innerPixels.width / scale, height: innerPixels.height / scale)

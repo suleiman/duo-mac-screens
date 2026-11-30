@@ -6,19 +6,36 @@ import UIKit
 /// we infer folded vs unfolded from the screen size (see `DuoSpec`), pick a sensible
 /// default layout, and remember whatever the user chooses per posture + orientation.
 enum Posture: String {
-    case folded    // iPhone Duo cover screen (466 × 678 pt), or any regular iPhone
-    case unfolded  // iPhone Duo inner screen (626 × 890 pt) — has a hinge across the middle
+    case folded    // a regular iPhone
+    case cover     // iPhone Duo closed: the 5.4″ cover screen (1398 × 2034 px)
+    case unfolded  // iPhone Duo open: the 7.6″ inner screen (1878 × 2670 px), hinge across the middle
     case tablet    // iPad — big screen, no hinge
 
-    init(screenSize: CGSize, idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom) {
+    /// `nativePixels` is the physical panel the window is on, which tells the Duo's two
+    /// screens apart even when the window size alone would not.
+    init(screenSize: CGSize, nativePixels: CGSize?,
+         idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom) {
         if idiom == .pad {
             self = .tablet
+        } else if let px = nativePixels, DuoSpec.matches(px, DuoSpec.innerPixels) {
+            self = .unfolded
+        } else if let px = nativePixels, DuoSpec.matches(px, DuoSpec.coverPixels) {
+            self = .cover
         } else {
             self = min(screenSize.width, screenSize.height) >= DuoSpec.unfoldedMinSidePoints ? .unfolded : .folded
         }
     }
 
     var hasHinge: Bool { self == .unfolded }
+
+    var label: String {
+        switch self {
+        case .folded: "iPhone"
+        case .cover: "Closed (cover screen)"
+        case .unfolded: "Open (inner screen)"
+        case .tablet: "iPad"
+        }
+    }
 }
 
 enum SessionLayout: String, CaseIterable, Identifiable {
@@ -96,10 +113,12 @@ final class SessionController: ObservableObject {
     func screenChanged(_ size: CGSize) {
         guard size.width > 0, size.height > 0, size != screenSize else { return }
         screenSize = size
-        let newPosture = Posture(screenSize: size)
+        let screen = desktopView.window?.windowScene?.screen
+            ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
+        let newPosture = Posture(screenSize: size, nativePixels: screen?.nativeBounds.size)
         posture = newPosture
         var line = "Screen: window \(Int(size.width))×\(Int(size.height)) pt"
-        if let screen = desktopView.window?.windowScene?.screen {
+        if let screen {
             line += ", display \(Int(screen.bounds.width))×\(Int(screen.bounds.height)) pt"
                 + ", native \(Int(screen.nativeBounds.width))×\(Int(screen.nativeBounds.height)) px @\(screen.nativeScale)x"
         }
@@ -110,7 +129,7 @@ final class SessionController: ObservableObject {
 
     /// Any phone held in portrait starts as a laptop: the PC's screen in the lid, keyboard and
     /// trackpad below. On an open iPhone Duo the split lands on the fold. Landscape and iPad
-    /// start full screen.
+    /// start full screen. (A closed Duo shows the back of the lid instead; see `SessionScreen`.)
     private var defaultLayout: SessionLayout {
         posture != .tablet && screenSize.height > screenSize.width ? .laptop : .full
     }

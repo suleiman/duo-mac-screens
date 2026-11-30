@@ -19,6 +19,24 @@ struct LaptopGeometry {
     }
 
     var deckHeight: CGFloat { size.height - split }
+
+    /// The PC's picture inside the lid: full width, at the stream's aspect ratio, resting on
+    /// the bottom of the screen like a real display. The band left above it holds the controls.
+    func pictureRect(remote: CGSize) -> CGRect {
+        let s = screenRect
+        guard remote.width > 0, remote.height > 0 else { return s }
+        let h = min(s.height, (s.width * remote.height / remote.width).rounded())
+        return CGRect(x: s.minX, y: s.maxY - h, width: s.width, height: h)
+    }
+
+    /// Where the session controls go: the band above the picture when there is room,
+    /// otherwise over the picture itself.
+    func dockRect(remote: CGSize) -> CGRect {
+        let s = screenRect
+        let picture = pictureRect(remote: remote)
+        let band = CGRect(x: s.minX, y: s.minY, width: s.width, height: picture.minY - s.minY)
+        return band.height >= 48 ? band : picture
+    }
 }
 
 /// Everything around the desktop in laptop layout: the lid with its bezel and camera,

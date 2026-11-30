@@ -22,7 +22,9 @@ struct SessionScreen: View {
         GeometryReader { geo in
             let laptop = controller.layout == .laptop
             let lg = LaptopGeometry(size: geo.size, split: controller.laptopSplit(for: geo.size))
-            let screen = laptop ? lg.screenRect : CGRect(origin: .zero, size: geo.size)
+            let screen = laptop ? lg.pictureRect(remote: controller.remoteResolution)
+                                : CGRect(origin: .zero, size: geo.size)
+            let dockArea = laptop ? lg.dockRect(remote: controller.remoteResolution) : nil
             ZStack(alignment: .topLeading) {
                 if laptop {
                     LaptopChrome(controller: controller, geometry: lg, skin: skin)
@@ -42,8 +44,17 @@ struct SessionScreen: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .overlay {
                 ControlDock(controller: controller, showGestureHelp: $showGestureHelp, onClose: close,
-                            area: laptop ? screen : nil)
+                            area: dockArea)
             }
+            .overlay {
+                // A closed Duo shows the back of the lid; the session carries on underneath.
+                if controller.posture == .cover {
+                    LidBackView(skin: skin, computerName: controller.connection.displayName,
+                                status: lidStatus, onClose: close)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: controller.posture)
             .onAppear { controller.screenChanged(geo.size) }
             .onChange(of: geo.size) { _, size in controller.screenChanged(size) }
         }
@@ -60,6 +71,16 @@ struct SessionScreen: View {
                 .environmentObject(store)
         }
         .sheet(isPresented: $showLog) { LogView() }
+    }
+
+    private var lidStatus: String {
+        switch controller.session.phase {
+        case .connected: "Connected · open to use"
+        case .idle, .connecting: "Connecting…"
+        case .disconnected: "Disconnected"
+        case .needsPairing: "Open to pair"
+        case .failed: "Couldn't connect · open for details"
+        }
     }
 
     private func close() {
