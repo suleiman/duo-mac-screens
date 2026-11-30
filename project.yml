@@ -10,8 +10,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.0.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "2.0.1"
+    CURRENT_PROJECT_VERSION: "3"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
 
@@ -88,9 +88,10 @@ targets:
         UIStatusBarHidden: false
         NSLocalNetworkUsageDescription: >-
           Foldside connects to the PCs you add to stream their screen.
+        # Sunshine speaks plain HTTP on 47989. Keep NSAllowsArbitraryLoads alone: iOS ignores it
+        # when NSAllowsLocalNetworking is also set, and Tailscale 100.x addresses are not "local".
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-          NSAllowsLocalNetworking: true
         ITSAppUsesNonExemptEncryption: false
         UIFileSharingEnabled: false
         UIApplicationSupportsIndirectInputEvents: true
