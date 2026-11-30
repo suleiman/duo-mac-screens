@@ -66,6 +66,16 @@ final class SessionController: ObservableObject {
     @Published private(set) var posture: Posture = .folded
     @Published private(set) var zoom: CGFloat = 1
     @Published private(set) var remoteResolution: CGSize = .zero
+    /// Tap a window to zoom to just that window (needs the Foldside helper on the PC).
+    @Published var windowFocus = UserDefaults.standard.bool(forKey: "windowFocus") {
+        didSet { windowFocusChanged() }
+    }
+    /// A short message shown over the desktop (helper missing, etc.).
+    @Published private(set) var notice: String?
+    private var focusTask: Task<Void, Never>?
+    private var focusPoll: Timer?
+    private var pollInFlight = false
+    private var noticeTask: Task<Void, Never>?
 
     private weak var store: ConnectionStore?
     private var bag = Set<AnyCancellable>()
@@ -92,6 +102,8 @@ final class SessionController: ObservableObject {
         desktopView.onKeyboardToggleRequest = { [weak self] in self?.toggleKeyboard() }
         desktopView.onZoomChanged = { [weak self] z in self?.zoom = z }
         desktopView.onSizeChange = { [weak self] size in self?.desktopAreaChanged(size) }
+        desktopView.onClick = { [weak self] p in self?.clicked(at: p) }
+        desktopView.onTapOutsideFocus = { [weak self] in self?.desktopView.setFocus(nil) }
 
         session.$desktopSize
             .sink { [weak self] size in
@@ -242,4 +254,75 @@ final class SessionController: ObservableObject {
     }
 
     func resetZoom() { desktopView.resetZoom() }
+
+    // MARK: Window focus
+
+    private func windowFocusChanged() {
+        UserDefaults.standard.set(windowFocus, forKey: "windowFocus")
+        focusPoll?.invalidate()
+        focusPoll = nil
+        if windowFocus {
+            showNotice("Tap a window to zoom to it. Tap outside it to see the whole desktop.")
+            focusPoll = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pollFocus() }
+            }
+        } else {
+            focusTask?.cancel()
+            desktopView.setFocus(nil)
+        }
+    }
+
+    private func clicked(at remote: CGPoint) {
+        guard windowFocus else { return }
+        focusTask?.cancel()
+        focusTask = Task { [weak self] in
+            // Give the click a moment to bring the window to the front.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            await self?.focusWindow(at: remote, animateIfSame: false)
+        }
+    }
+
+    /// Follows the focused window as it moves, resizes or closes.
+    private func pollFocus() {
+        guard windowFocus, !pollInFlight, session.phase == .connected, let r = desktopView.focusRect else { return }
+        pollInFlight = true
+        Task { [weak self] in
+            await self?.focusWindow(at: CGPoint(x: r.midX, y: r.midY), animateIfSame: false)
+            self?.pollInFlight = false
+        }
+    }
+
+    private func focusWindow(at remote: CGPoint, animateIfSame: Bool) async {
+        let size = remoteResolution
+        guard size.width > 0 else { return }
+        do {
+            let rect = try await WindowHelper.window(at: remote, streamSize: size, host: connection.endpoint.host)
+            guard windowFocus, !Task.isCancelled else { return }
+            if let rect {
+                if let current = desktopView.focusRect, Self.close(current, rect), !animateIfSame { return }
+                desktopView.setFocus(rect)
+            } else if desktopView.focusRect != nil {
+                desktopView.setFocus(nil)
+            }
+        } catch {
+            guard windowFocus, !Task.isCancelled else { return }
+            windowFocus = false
+            showNotice("Window focus needs the Foldside helper running on the PC.")
+        }
+    }
+
+    private static func close(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 3 && abs(a.minY - b.minY) < 3 && abs(a.width - b.width) < 3 && abs(a.height - b.height) < 3
+    }
+
+    func showNotice(_ text: String) {
+        notice = text
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3.5))
+            guard !Task.isCancelled else { return }
+            self?.notice = nil
+        }
+    }
 }

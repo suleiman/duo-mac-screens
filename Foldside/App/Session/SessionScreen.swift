@@ -46,6 +46,21 @@ struct SessionScreen: View {
                 ControlDock(controller: controller, showGestureHelp: $showGestureHelp, onClose: close,
                             area: dockArea)
             }
+            .overlay(alignment: .top) {
+                if let notice = controller.notice {
+                    Text(notice)
+                        .font(.footnote.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .environment(\.colorScheme, .dark)
+                        .padding(.top, screen.minY + 12)
+                        .padding(.horizontal, 20)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: controller.notice)
             .overlay {
                 // A closed Duo shows the back of the lid; the session carries on underneath.
                 if controller.posture == .cover {

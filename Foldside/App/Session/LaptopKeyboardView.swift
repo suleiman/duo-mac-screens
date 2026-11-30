@@ -9,6 +9,10 @@ import UIKit
 /// auto-repeat. Ctrl, Alt, Shift and Win are sticky: tap once for the next key, twice to lock,
 /// a third time to release. Fn turns the arrows into Home/End/PgUp/PgDn and Backspace into
 /// Delete. Turn the knob (slide up or down on it) for volume; tap it to mute.
+///
+/// Swipe typing: slide one finger across the letters and lift to type a whole word. The word is
+/// followed by a space when the next word starts; Backspace right after removes the whole word,
+/// and a strip over the function row offers the next best guesses.
 @MainActor
 final class LaptopKeyboardView: UIView {
     enum Action: Equatable {
@@ -34,6 +38,10 @@ final class LaptopKeyboardView: UIView {
         var spoken: String?
         /// Position and size in key units.
         var frame: CGRect
+
+        var isLetter: Bool {
+            style == .letter && label.count == 1 && (label.first?.isLetter ?? false)
+        }
     }
 
     /// The board is 19 key units wide and 6.2 tall (function row, a small gap, five rows).
@@ -63,6 +71,24 @@ final class LaptopKeyboardView: UIView {
     private var knobMoved = false
     private static let knobStepPoints: CGFloat = 12
 
+    // Swipe typing: the single letter touch that may turn into a swipe.
+    private let decoder = SwipeDecoder()
+    private var letterTouch: ObjectIdentifier?
+    private var swipeStart: CGPoint = .zero
+    private var swipePath: [CGPoint] = []
+    private var swiping = false
+    private var letterHeld = false
+    private var holdTimer: Timer?
+    private let trail = CAShapeLayer()
+    private var unitWidth: CGFloat = 30
+    /// What the last swipe typed (with its leading space), for Backspace and corrections.
+    private var lastSwipeText: String?
+    private var pendingSpace = false
+    private var casing: (String) -> String = { $0 }
+    private let candidateView = UIView()
+    private var candidateButtons: [UIButton] = []
+    private var candidateTimer: Timer?
+
     init(input: InputController, skin: Skin) {
         self.input = input
         self.skin = skin
@@ -78,6 +104,17 @@ final class LaptopKeyboardView: UIView {
             addSubview(cap)
             caps.append(cap)
         }
+        trail.fillColor = nil
+        trail.lineCap = .round
+        trail.lineJoin = .round
+        trail.zPosition = 20
+        trail.isHidden = true
+        layer.addSublayer(trail)
+        candidateView.isHidden = true
+        candidateView.layer.cornerRadius = 8
+        candidateView.layer.cornerCurve = .continuous
+        candidateView.layer.zPosition = 21
+        addSubview(candidateView)
         applySkin()
         input.$latches
             .receive(on: RunLoop.main)
@@ -98,12 +135,23 @@ final class LaptopKeyboardView: UIView {
         let gap = max(2.5, area.width * 0.0055)
         let unitW = (area.width + gap) / Self.boardSize.width
         let unitH = (area.height + gap) / Self.boardSize.height
+        var centers: [Character: CGPoint] = [:]
         for cap in caps {
             let f = cap.def.frame
             cap.frame = CGRect(x: area.minX + f.minX * unitW, y: area.minY + f.minY * unitH,
                                width: f.width * unitW - gap, height: f.height * unitH - gap)
             cap.unitHeight = unitH - gap
+            if cap.def.isLetter, let c = cap.def.label.lowercased().first {
+                centers[c] = CGPoint(x: cap.frame.midX, y: cap.frame.midY)
+            }
         }
+        unitWidth = unitW
+        decoder.centers = centers
+        decoder.keyWidth = unitW
+        trail.lineWidth = max(4, unitH * 0.16)
+        // Suggestions cover the function row while they are showing.
+        candidateView.frame = CGRect(x: area.minX, y: area.minY, width: area.width, height: unitH - gap)
+        layoutCandidates()
     }
 
     // MARK: Look
@@ -112,6 +160,9 @@ final class LaptopKeyboardView: UIView {
         let p = skin.palette
         backgroundColor = p.well
         layer.borderColor = p.caseEdge.cgColor
+        trail.strokeColor = p.latched.withAlphaComponent(0.75).cgColor
+        candidateView.backgroundColor = p.keySide
+        for b in candidateButtons { styleCandidate(b) }
         for cap in caps { cap.apply(p) }
         refreshLatches()
     }
@@ -157,10 +208,33 @@ final class LaptopKeyboardView: UIView {
                 caps[i].setPressed(true)
                 continue
             }
+            if def.isLetter, letterTouch == nil, swipeAllowed {
+                // Wait to see whether this becomes a swipe, a tap or a hold.
+                letterTouch = id
+                swipeStart = touch.location(in: self)
+                swipePath = [swipeStart]
+                swiping = false
+                letterHeld = false
+                touchCell[id] = i
+                haptic.impactOccurred(intensity: 0.5)
+                KeySounds.shared.play(def.sound)
+                caps[i].setPressed(true)
+                holdTimer?.invalidate()
+                holdTimer = Timer.scheduledTimer(timeInterval: 0.42, target: self, selector: #selector(letterHoldFired),
+                                                 userInfo: nil, repeats: false)
+                continue
+            }
             touchCell[id] = i
             haptic.impactOccurred(intensity: 0.5)
             KeySounds.shared.play(def.sound)
             caps[i].setPressed(true)
+            if case let .key(sc) = def.action, sc == Scancode.backspace, fnLatch == .off, let last = lastSwipeText {
+                // Backspace right after a swipe removes the whole word.
+                for _ in 0..<last.count { input.tapRaw(Scancode.backspace) }
+                endSwipeContext()
+                continue
+            }
+            if !def.isLetter { endSwipeContext() }
             switch def.action {
             case let .modifier(m):
                 input.cycle(m)
@@ -183,7 +257,11 @@ final class LaptopKeyboardView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        // Keys stay pressed until the finger lifts, like a real keyboard. Only the knob turns.
+        // Keys stay pressed until the finger lifts, like a real keyboard. A letter touch can turn
+        // into a swipe, and the knob turns.
+        if let id = letterTouch, let touch = touches.first(where: { ObjectIdentifier($0) == id }) {
+            trackSwipe(touch, event: event)
+        }
         guard let knobID = knobTouch, let touch = touches.first(where: { ObjectIdentifier($0) == knobID }),
               let i = touchCell[knobID] else { return }
         let p = touch.location(in: self)
@@ -210,6 +288,10 @@ final class LaptopKeyboardView: UIView {
             let id = ObjectIdentifier(touch)
             guard let i = touchCell.removeValue(forKey: id) else { continue }
             if !touchCell.values.contains(i) { caps[i].setPressed(false) }
+            if id == letterTouch {
+                finishLetter(id: id, cell: i, cancelled: cancelled)
+                continue
+            }
             if id == knobTouch {
                 knobTouch = nil
                 if !knobMoved && !cancelled {
@@ -229,6 +311,164 @@ final class LaptopKeyboardView: UIView {
                 }
             }
         }
+    }
+
+    // MARK: Swipe typing
+
+    private var swipeAllowed: Bool {
+        fnLatch == .off && input.latch(.ctrl) == .off && input.latch(.alt) == .off && input.latch(.win) == .off
+    }
+
+    private func trackSwipe(_ touch: UITouch, event: UIEvent?) {
+        guard !letterHeld, let id = letterTouch, let startCell = touchCell[id] else { return }
+        for t in event?.coalescedTouches(for: touch) ?? [touch] { swipePath.append(t.location(in: self)) }
+        let p = touch.location(in: self)
+        if !swiping {
+            guard hypot(p.x - swipeStart.x, p.y - swipeStart.y) > unitWidth * 0.6,
+                  let j = cellIndex(at: p), j != startCell, caps[j].def.isLetter else { return }
+            swiping = true
+            holdTimer?.invalidate()
+            caps[startCell].setPressed(false)
+            hideCandidates()
+            trail.removeAllAnimations()
+            trail.opacity = 1
+            trail.isHidden = false
+        }
+        let path = UIBezierPath()
+        path.move(to: swipePath[0])
+        for q in swipePath.dropFirst() { path.addLine(to: q) }
+        trail.path = path.cgPath
+    }
+
+    @objc private func letterHoldFired() {
+        // Held without moving: behave like a held key (press now, auto-repeat).
+        guard let id = letterTouch, !swiping, let i = touchCell[id], case let .key(sc) = caps[i].def.action else { return }
+        letterHeld = true
+        commitPendingSpace()
+        endSwipeContext()
+        touchScancode[id] = sc
+        input.press(sc)
+        startRepeat(sc)
+    }
+
+    private func finishLetter(id: ObjectIdentifier, cell i: Int, cancelled: Bool) {
+        letterTouch = nil
+        holdTimer?.invalidate()
+        if swiping {
+            swiping = false
+            let a = CABasicAnimation(keyPath: "opacity")
+            a.fromValue = 1
+            a.toValue = 0
+            a.duration = 0.3
+            trail.opacity = 0
+            trail.add(a, forKey: "fade")
+            if !cancelled { commitSwipe(swipePath) }
+            return
+        }
+        if !touchCell.values.contains(i) { caps[i].setPressed(false) }
+        KeySounds.shared.play(.up)
+        if letterHeld {
+            letterHeld = false
+            if let code = touchScancode.removeValue(forKey: id) {
+                if repeatScancode == code { stopRepeat() }
+                input.release(code)
+            }
+        } else if !cancelled, case let .key(sc) = caps[i].def.action {
+            commitPendingSpace()
+            endSwipeContext()
+            input.press(sc)
+            input.release(sc)
+        }
+    }
+
+    private func commitPendingSpace() {
+        if pendingSpace { input.typeRaw(" ") }
+        pendingSpace = false
+    }
+
+    /// Anything other than a swipe ends the "last swiped word" context.
+    private func endSwipeContext() {
+        lastSwipeText = nil
+        pendingSpace = false
+        hideCandidates()
+    }
+
+    private func commitSwipe(_ path: [CGPoint]) {
+        let words = decoder.decode(path)
+        guard let best = words.first else {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
+        switch input.latch(.shift) {
+        case .once:
+            casing = { $0.prefix(1).uppercased() + $0.dropFirst() }
+            input.consumeOnce(.shift)
+        case .locked:
+            casing = { $0.uppercased() }
+        case .off:
+            casing = { $0 }
+        }
+        let text = (pendingSpace ? " " : "") + casing(best)
+        input.typeRaw(text)
+        lastSwipeText = text
+        pendingSpace = true
+        showCandidates(words.map(casing), chosen: casing(best))
+    }
+
+    private func showCandidates(_ words: [String], chosen: String) {
+        for b in candidateButtons { b.removeFromSuperview() }
+        candidateButtons = words.prefix(4).map { w in
+            let b = UIButton(type: .custom)
+            b.setTitle(w, for: .normal)
+            b.isSelected = w == chosen
+            b.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
+            styleCandidate(b)
+            candidateView.addSubview(b)
+            return b
+        }
+        layoutCandidates()
+        candidateView.isHidden = words.count < 2
+        candidateTimer?.invalidate()
+        candidateTimer = Timer.scheduledTimer(timeInterval: 6, target: self, selector: #selector(hideCandidatesTimer),
+                                              userInfo: nil, repeats: false)
+    }
+
+    private func styleCandidate(_ b: UIButton) {
+        let p = skin.palette
+        b.setTitleColor(p.legend, for: .normal)
+        b.setTitleColor(p.latched, for: .selected)
+        b.titleLabel?.font = .systemFont(ofSize: 14, weight: b.isSelected ? .semibold : .regular)
+        b.titleLabel?.adjustsFontSizeToFitWidth = true
+        b.titleLabel?.minimumScaleFactor = 0.6
+    }
+
+    private func layoutCandidates() {
+        guard !candidateButtons.isEmpty else { return }
+        let w = candidateView.bounds.width / CGFloat(candidateButtons.count)
+        for (i, b) in candidateButtons.enumerated() {
+            b.frame = CGRect(x: CGFloat(i) * w, y: 0, width: w, height: candidateView.bounds.height)
+        }
+    }
+
+    @objc private func candidateTapped(_ sender: UIButton) {
+        guard let word = sender.title(for: .normal), let last = lastSwipeText else { return }
+        let lead = last.hasPrefix(" ") ? " " : ""
+        for _ in 0..<last.count { input.tapRaw(Scancode.backspace) }
+        let text = lead + word
+        input.typeRaw(text)
+        lastSwipeText = text
+        KeySounds.shared.play(.down)
+        for b in candidateButtons {
+            b.isSelected = b === sender
+            styleCandidate(b)
+        }
+    }
+
+    @objc private func hideCandidatesTimer() { hideCandidates() }
+
+    private func hideCandidates() {
+        candidateTimer?.invalidate()
+        candidateView.isHidden = true
     }
 
     // MARK: Auto-repeat
@@ -265,6 +505,12 @@ final class LaptopKeyboardView: UIView {
             touchScancode.removeAll()
             touchCell.removeAll()
             knobTouch = nil
+            letterTouch = nil
+            swiping = false
+            letterHeld = false
+            holdTimer?.invalidate()
+            trail.isHidden = true
+            endSwipeContext()
         }
     }
 

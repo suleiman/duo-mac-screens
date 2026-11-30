@@ -42,6 +42,19 @@ https://suleiman.github.io/duo-mac-screens/ — open it in Safari on the iPhone 
 `index.html`; the `pages` job publishes them. Without the secrets those steps are skipped and
 only the unsigned .ipa is built. Only devices listed in the profile can install the build.
 
+## Tap to focus a window
+
+Turn on **Focus window** in the session dock, then tap a window: Foldside zooms so that window
+fills the screen and darkens the rest; tap outside it to see the whole desktop. It follows the
+window if it moves or resizes. The video doesn't say where windows are, so a small read-only
+helper on the PC answers that (`pc-helper/foldside_helper.py`, port 48500). Install it once from
+an elevated PowerShell on the PC:
+
+    powershell -ExecutionPolicy Bypass -File pc-helper\install.ps1
+
+It runs at logon for your user, listens only on the PC's Tailscale address, and the firewall rule
+only admits Tailscale addresses (100.64.0.0/10).
+
 ## What it does
 
 **Made for folding**
@@ -54,6 +67,10 @@ only the unsigned .ipa is built. Only devices listed in the profile can install 
   and Delete (coral). Real key-down/key-up events with multi-touch and auto-repeat.
   Ctrl, Alt, Shift and Win are sticky (tap once for the next key, twice to lock).
   Fn turns the arrows into Home/End/PgUp/PgDn and Backspace into Delete.
+- **Swipe typing.** Slide across the letters and lift to type a word (iOS's English dictionary,
+  ranked by how well the path matches). A space goes in before the next word, Backspace right
+  after removes the whole word, and a strip over the function row offers other guesses.
+  Hold a letter to repeat it; swiping is off while Ctrl, Alt, Win or Fn is latched.
 - **Key sounds.** A mechanical click and thock on every key, synthesized in the app (no sound
   files); deeper with stabilizer rattle on the space bar. Follows the silent switch; turn it off
   under ⋯ → Key sounds.

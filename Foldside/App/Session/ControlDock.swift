@@ -88,6 +88,10 @@ struct ControlDock: View {
                     controller.inputMode = controller.inputMode == .touch ? .trackpad : .touch
                 }
 
+                dockButton("macwindow", "Focus window", active: controller.windowFocus) {
+                    controller.windowFocus.toggle()
+                }
+
                 dockButton("laptopcomputer", "Laptop layout", active: controller.layout == .laptop) {
                     controller.setLayout(controller.layout == .laptop ? .full : .laptop)
                 }

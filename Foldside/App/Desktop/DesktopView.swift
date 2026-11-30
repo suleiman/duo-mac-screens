@@ -78,6 +78,13 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
         touchRipple.zPosition = 11
         layer.addSublayer(touchRipple)
 
+        focusMask.fillRule = .evenOdd
+        focusMask.fillColor = UIColor.black.withAlphaComponent(0.94).cgColor
+        focusMask.zPosition = 5
+        focusMask.isHidden = true
+        focusMask.actions = ["path": NSNull(), "hidden": NSNull()]
+        layer.addSublayer(focusMask)
+
         installGestures()
         addInteraction(UIPointerInteraction(delegate: self))
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)),
@@ -144,10 +151,88 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
     }
 
     func resetZoom(animated: Bool = true) {
+        focusRect = nil
+        stopFocusAnimation()
         zoom = 1
         pan = .zero
         refreshGeometry()
         onZoomChanged?(zoom)
+    }
+
+    // MARK: Window focus
+
+    /// Called after a tap clicks: with the remote point in touch mode, the cursor in trackpad mode.
+    var onClick: ((CGPoint) -> Void)?
+    /// A tap on the darkened area around a focused window (no click is sent).
+    var onTapOutsideFocus: (() -> Void)?
+    /// The focused window, in remote pixels; everything else is darkened.
+    private(set) var focusRect: CGRect?
+    private let focusMask = CAShapeLayer()
+    private var focusLink: CADisplayLink?
+    private var focusFrom: (zoom: CGFloat, pan: CGPoint) = (1, .zero)
+    private var focusTo: (zoom: CGFloat, pan: CGPoint) = (1, .zero)
+    private var focusStart: CFTimeInterval = 0
+
+    /// Zooms so `rect` (remote pixels) fills the view, and darkens the rest. `nil` shows the
+    /// whole desktop again.
+    func setFocus(_ rect: CGRect?) {
+        focusRect = rect
+        let fit = fitRect
+        guard let r = rect, !fit.isEmpty, desktopSize.width > 0, r.width > 0, r.height > 0 else {
+            animateView(to: (1, .zero))
+            return
+        }
+        let s = fit.width / desktopSize.width
+        let margin: CGFloat = 4
+        let z = min(max(min((bounds.width - margin * 2) / (r.width * s),
+                            (bounds.height - margin * 2) / (r.height * s)), 1), 6)
+        let w = fit.width * z, h = fit.height * z
+        let px = bounds.midX - (bounds.width - w) / 2 - r.midX * w / desktopSize.width
+        let py = bounds.midY - (bounds.height - h) / 2 - r.midY * h / desktopSize.height
+        animateView(to: (z, CGPoint(x: px, y: py)))
+    }
+
+    private func animateView(to target: (zoom: CGFloat, pan: CGPoint)) {
+        stopFocusAnimation()
+        focusFrom = (zoom, pan)
+        focusTo = target
+        focusStart = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(focusStep))
+        link.add(to: .main, forMode: .common)
+        focusLink = link
+    }
+
+    @objc private func focusStep() {
+        let t = min(1, (CACurrentMediaTime() - focusStart) / 0.24)
+        let e = 1 - pow(1 - t, 3)
+        zoom = focusFrom.zoom + (focusTo.zoom - focusFrom.zoom) * e
+        pan = CGPoint(x: focusFrom.pan.x + (focusTo.pan.x - focusFrom.pan.x) * e,
+                      y: focusFrom.pan.y + (focusTo.pan.y - focusFrom.pan.y) * e)
+        if t >= 1 {
+            clampPan()
+            stopFocusAnimation()
+        }
+        refreshGeometry()
+        onZoomChanged?(zoom)
+    }
+
+    private func stopFocusAnimation() {
+        focusLink?.invalidate()
+        focusLink = nil
+    }
+
+    private func updateFocusMask() {
+        guard let r = focusRect, desktopSize.width > 0 else {
+            focusMask.isHidden = true
+            return
+        }
+        let o = remoteToView(r.origin)
+        let hole = CGRect(x: o.x, y: o.y, width: r.width * displayScale, height: r.height * displayScale)
+        let path = UIBezierPath(rect: bounds.insetBy(dx: -2, dy: -2))
+        path.append(UIBezierPath(roundedRect: hole, cornerRadius: 6))
+        focusMask.frame = bounds
+        focusMask.path = path.cgPath
+        focusMask.isHidden = false
     }
 
     // MARK: Geometry
@@ -205,6 +290,7 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
         renderer?.destinationRect = displayRect
         metalView.setNeedsDisplay()
         updateCursorLayer()
+        updateFocusMask()
     }
 
     // MARK: Cursor
@@ -346,6 +432,10 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
         let loc = g.location(in: self)
         switch inputMode {
         case .touch:
+            if let f = focusRect, !f.insetBy(dx: -6, dy: -6).contains(viewToRemote(loc)) {
+                onTapOutsideFocus?()
+                return
+            }
             var remote = viewToRemote(loc)
             // Make double-clicks land on the same remote pixel even with shaky taps.
             let now = CACurrentMediaTime()
@@ -356,9 +446,11 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
             cursorRemote = remote
             input.withModifiers { session?.click(.left, at: remote) }
             ripple(at: loc)
+            onClick?(remote)
         case .trackpad:
             input.withModifiers { session?.click(.left, at: cursorRemote) }
             ripple(at: remoteToView(cursorRemote), radius: 12)
+            onClick?(cursorRemote)
         }
         updateCursorLayer()
     }

@@ -88,6 +88,15 @@ final class InputController: ObservableObject {
         for m in active where latch(m) == .once { latches[m] = .off }
     }
 
+    /// Uses up a one-shot latch without pressing anything (a swiped word took the Shift).
+    func consumeOnce(_ m: Modifier) {
+        if latch(m) == .once { latches[m] = .off }
+    }
+
+    /// Text and keys sent as-is, ignoring latched modifiers (swipe typing and its corrections).
+    func typeRaw(_ text: String) { session?.type(text) }
+    func tapRaw(_ scancode: UInt32) { session?.tap(scancode) }
+
     /// Text from the software keyboard.
     func insert(_ text: String) {
         guard let session else { return }
