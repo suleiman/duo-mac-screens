@@ -26,6 +26,22 @@ Everything is encoded in `Foldside/App/Models/DuoSpec.swift`.
 | Open, turned to portrait, half-closed (626 × 890 pt) | **Laptop layout by default**: the PC's screen in the lid above the fold, a full keyboard and trackpad below, split exactly at the hinge |
 | iPad | Treated as a tablet with no hinge; full screen by default |
 
+## Install over the air
+
+Every push to `main` also produces a signed build and an install page at
+https://suleiman.github.io/duo-mac-screens/ — open it in Safari on the iPhone and tap
+**Install on this iPhone**. No cable or PC needed. This needs three repository secrets:
+
+| Secret | What it is |
+|---|---|
+| `IOS_CERT_P12_BASE64` | development certificate and private key as a .p12, base64 |
+| `IOS_CERT_PASSWORD` | the .p12's password |
+| `IOS_PROFILE_BASE64` | development provisioning profile for the app that lists the device, base64 |
+
+`scripts/sign-ota.sh` signs the app with them and writes `Foldside.ipa`, `manifest.plist` and
+`index.html`; the `pages` job publishes them. Without the secrets those steps are skipped and
+only the unsigned .ipa is built. Only devices listed in the profile can install the build.
+
 ## What it does
 
 **Made for folding**
