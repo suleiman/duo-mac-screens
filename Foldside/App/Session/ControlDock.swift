@@ -15,6 +15,7 @@ struct ControlDock: View {
     @AppStorage(Skin.storageKey) private var skinRaw = Skin.charcoal.rawValue
     @AppStorage(KeySounds.enabledKey) private var keySounds = true
     @AppStorage(LaptopKeyboardView.autocorrectKey) private var autocorrect = true
+    @AppStorage(DesktopView.pointerSizeKey) private var pointerSize = 26.0
     @GestureState private var drag: CGSize = .zero
 
     private var anchorRaw: Int {
@@ -121,6 +122,14 @@ struct ControlDock: View {
                         }
                         Toggle(isOn: $keySounds) { Label("Key sounds", systemImage: "speaker.wave.2") }
                         Toggle(isOn: $autocorrect) { Label("Autocorrect", systemImage: "textformat.abc.dottedunderline") }
+                        Picker(selection: $pointerSize) {
+                            Text("Off").tag(0.0)
+                            Text("Large").tag(26.0)
+                            Text("Extra large").tag(38.0)
+                        } label: {
+                            Label("Pointer size", systemImage: "cursorarrow")
+                        }
+                        .onChange(of: pointerSize) { _, _ in controller.desktopView.updateCursorLayer() }
                         Picker("Input", selection: $controller.inputMode) {
                             ForEach(InputMode.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
                         }

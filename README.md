@@ -98,6 +98,8 @@ only admits Tailscale addresses (100.64.0.0/10).
   auto-repeat, Del/Home/End/PgUp/PgDn and F1–F12. Typed text is sent as Unicode.
 - **Hardware keyboards** send real keys (translated to Windows virtual-key codes), so
   shortcuts work. ⌘ maps to the Windows key, or to Ctrl if you set it.
+- **Large pointer:** Foldside draws its own pointer over the picture (the PC's pointer shrinks
+  with the stream). ⋯ → Pointer size: Off, Large or Extra large.
 - **Bluetooth mouse or trackpad:** hover moves the pointer; buttons and the wheel work.
 
 **Connection**

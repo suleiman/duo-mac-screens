@@ -321,6 +321,40 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
         }.cgImage!
     }()
 
+    /// Pointer drawn by the app on top of the stream, so it stays easy to see when the PC's
+    /// own pointer (drawn into the video) is shrunk with the picture. Height in points; 0 = off.
+    static let pointerSizeKey = "pointer.size"
+    private var overlayPointerHeight: CGFloat {
+        CGFloat(UserDefaults.standard.object(forKey: Self.pointerSizeKey) as? Double ?? 26)
+    }
+    private var bigArrowCache: (height: CGFloat, image: CGImage)?
+
+    private func bigArrow(height: CGFloat) -> CGImage {
+        if let c = bigArrowCache, c.height == height { return c.image }
+        let s = height / 19
+        let pad: CGFloat = 4
+        let size = CGSize(width: 12 * s + pad * 2, height: 19 * s + pad * 2)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let p = UIBezierPath()
+            let pts: [(CGFloat, CGFloat)] = [(0.5, 0.5), (0.5, 16.5), (4.5, 12.8), (7.2, 18.5), (9.4, 17.5), (6.8, 12), (11.5, 12)]
+            p.move(to: CGPoint(x: pad + pts[0].0 * s, y: pad + pts[0].1 * s))
+            for q in pts.dropFirst() { p.addLine(to: CGPoint(x: pad + q.0 * s, y: pad + q.1 * s)) }
+            p.close()
+            ctx.cgContext.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 3, color: UIColor.black.withAlphaComponent(0.55).cgColor)
+            UIColor.white.setFill()
+            p.fill()
+            ctx.cgContext.setShadow(offset: .zero, blur: 0, color: nil)
+            UIColor.black.setStroke()
+            p.lineWidth = max(1.2, s * 0.9)
+            p.lineJoin = .round
+            p.stroke()
+        }.cgImage!
+        bigArrowCache = (height, image)
+        return image
+    }
+
     func updateCursorLayer() {
         guard let session, desktopSize != .zero else { cursorLayer.isHidden = true; return }
         let image: CGImage
@@ -328,7 +362,22 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
         var pixelSize: CGSize
         switch session.cursor {
         case .hidden:
-            cursorLayer.isHidden = true
+            let h = overlayPointerHeight
+            guard h > 0, session.phase == .connected else {
+                cursorLayer.isHidden = true
+                return
+            }
+            let arrow = bigArrow(height: h)
+            let tip = remoteToView(cursorRemote)
+            let pad: CGFloat = 4
+            let size = CGSize(width: CGFloat(arrow.width) / 3, height: CGFloat(arrow.height) / 3)
+            cursorLayer.isHidden = false
+            cursorLayer.contents = arrow
+            cursorLayer.contentsScale = 3
+            cursorLayer.magnificationFilter = .linear
+            cursorLayer.bounds = CGRect(origin: .zero, size: size)
+            cursorLayer.anchorPoint = .zero
+            cursorLayer.position = CGPoint(x: tip.x - pad - 0.5 * h / 19, y: tip.y - pad - 0.5 * h / 19)
             return
         case .systemDefault:
             image = Self.defaultArrow

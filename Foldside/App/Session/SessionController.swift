@@ -195,6 +195,7 @@ final class SessionController: ObservableObject {
         case .connected:
             store?.markConnected(connection.id)
             desktopView.becomeFirstResponderIfNeeded()
+            desktopView.updateCursorLayer()
         case .disconnected, .failed:
             saveThumbnail()
         default: break
