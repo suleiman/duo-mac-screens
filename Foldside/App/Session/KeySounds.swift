@@ -4,8 +4,8 @@ import AVFoundation
 /// files): a short switch click followed by the low "thock" of the cap bottoming out, a
 /// lighter click on release, a deeper sound with stabilizer rattle for the space bar, and a
 /// small detent tick for the volume knob. Several voices play at once so fast typing overlaps
-/// naturally. Uses the ambient audio category, so it follows the silent switch and mixes
-/// with other audio.
+/// naturally. Plays even with the silent switch on (like a real keyboard, the click is the
+/// point), mixes with other audio, and can be turned off in the session menu.
 @MainActor
 final class KeySounds {
     enum Kind: Hashable {
@@ -43,7 +43,7 @@ final class KeySounds {
             engine.connect(voice, to: engine.mainMixerNode, format: format)
             voices.append(voice)
         }
-        engine.mainMixerNode.outputVolume = 0.9
+        engine.mainMixerNode.outputVolume = 1
         for kind in [Kind.down, .up, .big, .space, .spaceUp, .tick] {
             buffers[kind] = (0..<4).compactMap { makeBuffer(Self.synthesize(kind, variant: $0)) }
         }
@@ -60,17 +60,29 @@ final class KeySounds {
         voice.play()
     }
 
+    /// Starts the audio engine ahead of the first key press, so that press isn't delayed.
+    func prepare() {
+        if enabled { _ = ensureRunning() }
+    }
+
     private func ensureRunning() -> Bool {
         if !sessionReady {
             let session = AVAudioSession.sharedInstance()
-            try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+            do {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            } catch {
+                ml_log_line("Key sounds: audio session category failed: \(error.localizedDescription)")
+            }
             try? session.setPreferredIOBufferDuration(0.005)
             try? session.setActive(true)
             sessionReady = true
         }
         if !engine.isRunning {
             engine.prepare()
-            do { try engine.start() } catch { return false }
+            do { try engine.start() } catch {
+                ml_log_line("Key sounds: audio engine failed to start: \(error.localizedDescription)")
+                return false
+            }
         }
         return true
     }
@@ -178,7 +190,7 @@ final class KeySounds {
         let fade = min(n, Int(0.004 * sampleRate))
         for i in 0..<fade { out[n - 1 - i] *= Double(i) / Double(fade) }
         let peak = out.map(abs).max() ?? 1
-        let gain = peak > 0 ? 0.8 / peak : 1
+        let gain = peak > 0 ? 0.95 / peak : 1
         return out.map { Float($0 * gain) }
     }
 }

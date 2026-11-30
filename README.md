@@ -62,18 +62,21 @@ only admits Tailscale addresses (100.64.0.0/10).
   keyboard and a trackpad between palm rests fill the bottom half, split exactly at the hinge.
   Hold the open phone half-folded and it works like a tiny laptop. It is the default whenever
   a phone is held in portrait.
-- **On-screen keyboard.** A compact 98% board with a number pad: function row with mute and
-  volume keys, a volume knob (slide on it to turn, tap to mute), Home, End, Print Screen (yellow)
-  and Delete (coral). Real key-down/key-up events with multi-touch and auto-repeat.
-  Ctrl, Alt, Shift and Win are sticky (tap once for the next key, twice to lock).
-  Fn turns the arrows into Home/End/PgUp/PgDn and Backspace into Delete.
+- **On-screen keyboard.** Sized like the iPhone keyboard (15 keys across): number row, letters,
+  Shift, Ctrl, Fn, Win, Alt and half-height arrows, with a suggestion bar on top between a mint Esc
+  key and a volume knob (slide to turn, tap to mute). Fn gives F1–F12 on the number row,
+  Home/End/PgUp/PgDn on the arrows and Delete on Backspace. Real key-down/key-up events with
+  multi-touch and auto-repeat; Ctrl, Alt, Shift and Win are sticky (tap once, twice to lock).
+- **Autocorrect.** A mistyped tapped word is fixed when a space or punctuation follows, using which
+  keys were actually touched plus iOS's dictionary; the bar then offers the original to undo it.
+  The bar suggests words while typing. Toggle under ⋯ → Autocorrect.
 - **Swipe typing.** Slide across the letters and lift to type a word (iOS's English dictionary,
   ranked by how well the path matches). A space goes in before the next word, Backspace right
-  after removes the whole word, and a strip over the function row offers other guesses.
+  after removes the whole word, and the suggestion bar offers other guesses.
   Hold a letter to repeat it; swiping is off while Ctrl, Alt, Win or Fn is latched.
 - **Key sounds.** A mechanical click and thock on every key, synthesized in the app (no sound
-  files); deeper with stabilizer rattle on the space bar. Follows the silent switch; turn it off
-  under ⋯ → Key sounds.
+  files); deeper with stabilizer rattle on the space bar. Plays even with the silent switch on;
+  turn it off under ⋯ → Key sounds.
 - **Looks.** Charcoal (default), Graphite, Silver or Retro, from the session's ⋯ menu (Laptop look).
 - **Closed lid on the cover screen.** Close the phone during a session and the cover screen
   shows the back of the laptop's lid with a glowing emblem, the computer's name and the

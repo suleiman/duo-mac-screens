@@ -14,6 +14,7 @@ struct ControlDock: View {
     @AppStorage("dock.collapsed") private var collapsed = false
     @AppStorage(Skin.storageKey) private var skinRaw = Skin.charcoal.rawValue
     @AppStorage(KeySounds.enabledKey) private var keySounds = true
+    @AppStorage(LaptopKeyboardView.autocorrectKey) private var autocorrect = true
     @GestureState private var drag: CGSize = .zero
 
     private var anchorRaw: Int {
@@ -119,6 +120,7 @@ struct ControlDock: View {
                             ForEach(Skin.allCases) { Text($0.label).tag($0.rawValue) }
                         }
                         Toggle(isOn: $keySounds) { Label("Key sounds", systemImage: "speaker.wave.2") }
+                        Toggle(isOn: $autocorrect) { Label("Autocorrect", systemImage: "textformat.abc.dottedunderline") }
                         Picker("Input", selection: $controller.inputMode) {
                             ForEach(InputMode.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
                         }

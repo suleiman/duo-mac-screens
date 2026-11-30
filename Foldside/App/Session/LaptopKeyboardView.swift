@@ -2,17 +2,19 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// A compact 98% keyboard with a number pad and a volume knob, drawn on the bottom half
-/// of the screen.
+/// A laptop keyboard drawn on the bottom half of the screen, sized like the iPhone keyboard
+/// (15 keys across) with a suggestion bar on top, between the Esc key and the volume knob.
 ///
 /// Keys send real key-down/key-up events, several keys can be held at once, and held keys
 /// auto-repeat. Ctrl, Alt, Shift and Win are sticky: tap once for the next key, twice to lock,
-/// a third time to release. Fn turns the arrows into Home/End/PgUp/PgDn and Backspace into
-/// Delete. Turn the knob (slide up or down on it) for volume; tap it to mute.
+/// a third time to release. Fn turns the number row into F1–F12, the arrows into
+/// Home/End/PgUp/PgDn and Backspace into Delete. Slide on the knob for volume; tap it to mute.
 ///
-/// Swipe typing: slide one finger across the letters and lift to type a whole word. The word is
-/// followed by a space when the next word starts; Backspace right after removes the whole word,
-/// and a strip over the function row offers the next best guesses.
+/// Typing help, like the iPhone keyboard:
+/// - Swipe typing: slide across the letters and lift to type a whole word.
+/// - Autocorrect: a mistyped word is fixed when you type a space or punctuation after it,
+///   using which keys you actually touched. The bar then offers the original to undo it.
+/// - The bar suggests words as you type; tap one to use it.
 @MainActor
 final class LaptopKeyboardView: UIView {
     enum Action: Equatable {
@@ -44,12 +46,16 @@ final class LaptopKeyboardView: UIView {
         }
     }
 
-    /// The board is 19 key units wide and 6.2 tall (function row, a small gap, five rows).
-    static let boardSize = CGSize(width: 19, height: 6.2)
+    static let autocorrectKey = "laptop.autocorrect"
 
-    /// Height that suits a given width (keycaps a touch wider than tall).
+    /// 15 key units wide; a 0.8-unit suggestion row, a small gap, then five rows of keys.
+    static let boardSize = CGSize(width: 15, height: 5.95)
+    /// Where the suggestion bar sits, in key units.
+    private static let suggestionFrame = CGRect(x: 1.1, y: 0, width: 12.8, height: 0.8)
+
+    /// Height that suits a given width: keys a little taller than wide, like the iPhone's.
     static func preferredHeight(forWidth width: CGFloat) -> CGFloat {
-        width / boardSize.width * boardSize.height * 0.94
+        width / boardSize.width * boardSize.height * 1.08
     }
 
     var skin: Skin { didSet { if skin != oldValue { applySkin() } } }
@@ -74,20 +80,33 @@ final class LaptopKeyboardView: UIView {
     // Swipe typing: the single letter touch that may turn into a swipe.
     private let decoder = SwipeDecoder()
     private var letterTouch: ObjectIdentifier?
-    private var swipeStart: CGPoint = .zero
+    private var letterTouchPoint: CGPoint = .zero
     private var swipePath: [CGPoint] = []
     private var swiping = false
     private var letterHeld = false
     private var holdTimer: Timer?
     private let trail = CAShapeLayer()
     private var unitWidth: CGFloat = 30
-    /// What the last swipe typed (with its leading space), for Backspace and corrections.
-    private var lastSwipeText: String?
     private var pendingSpace = false
-    private var casing: (String) -> String = { $0 }
-    private let candidateView = UIView()
-    private var candidateButtons: [UIButton] = []
-    private var candidateTimer: Timer?
+    /// Letter touches already typed (a faster finger came down first); their lift does nothing.
+    private var committedTouches = Set<ObjectIdentifier>()
+
+    // Word tracking for autocorrect and suggestions.
+    private let corrector = AutoCorrector()
+    /// The word being tapped out, as typed, and where each letter's tap landed.
+    private var currentWord = ""
+    private var currentTaps: [CGPoint] = []
+    private var currentSuggestions = AutoCorrector.Suggestions(correction: nil, others: [])
+    /// The last thing typed for the user that the bar can still change: a swiped word or an
+    /// autocorrection, with what to restore.
+    private enum Undoable {
+        case swipe(typed: String, alternatives: [String])
+        case corrected(original: String, typed: String)
+    }
+    private var undoable: Undoable?
+    private let bar = SuggestionBar()
+
+    private var autocorrectOn: Bool { UserDefaults.standard.object(forKey: Self.autocorrectKey) as? Bool ?? true }
 
     init(input: InputController, skin: Skin) {
         self.input = input
@@ -110,11 +129,8 @@ final class LaptopKeyboardView: UIView {
         trail.zPosition = 20
         trail.isHidden = true
         layer.addSublayer(trail)
-        candidateView.isHidden = true
-        candidateView.layer.cornerRadius = 8
-        candidateView.layer.cornerCurve = .continuous
-        candidateView.layer.zPosition = 21
-        addSubview(candidateView)
+        bar.onTap = { [weak self] index in self?.suggestionTapped(index) }
+        addSubview(bar)
         applySkin()
         input.$latches
             .receive(on: RunLoop.main)
@@ -132,7 +148,7 @@ final class LaptopKeyboardView: UIView {
         let pad = max(5, bounds.width * 0.014)
         let area = bounds.insetBy(dx: pad, dy: pad)
         guard area.width > 0, area.height > 0 else { return }
-        let gap = max(2.5, area.width * 0.0055)
+        let gap = max(3, area.width * 0.008)
         let unitW = (area.width + gap) / Self.boardSize.width
         let unitH = (area.height + gap) / Self.boardSize.height
         var centers: [Character: CGPoint] = [:]
@@ -145,13 +161,15 @@ final class LaptopKeyboardView: UIView {
                 centers[c] = CGPoint(x: cap.frame.midX, y: cap.frame.midY)
             }
         }
+        let s = Self.suggestionFrame
+        bar.frame = CGRect(x: area.minX + s.minX * unitW, y: area.minY + s.minY * unitH,
+                           width: s.width * unitW - gap, height: s.height * unitH - gap)
         unitWidth = unitW
         decoder.centers = centers
         decoder.keyWidth = unitW
+        corrector.centers = centers
+        corrector.keyWidth = unitW
         trail.lineWidth = max(4, unitH * 0.16)
-        // Suggestions cover the function row while they are showing.
-        candidateView.frame = CGRect(x: area.minX, y: area.minY, width: area.width, height: unitH - gap)
-        layoutCandidates()
     }
 
     // MARK: Look
@@ -161,8 +179,7 @@ final class LaptopKeyboardView: UIView {
         backgroundColor = p.well
         layer.borderColor = p.caseEdge.cgColor
         trail.strokeColor = p.latched.withAlphaComponent(0.75).cgColor
-        candidateView.backgroundColor = p.keySide
-        for b in candidateButtons { styleCandidate(b) }
+        bar.apply(p)
         for cap in caps { cap.apply(p) }
         refreshLatches()
     }
@@ -195,46 +212,43 @@ final class LaptopKeyboardView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
-            guard let i = cellIndex(at: touch.location(in: self)) else { continue }
+            let point = touch.location(in: self)
+            guard let i = cellIndex(at: point) else { continue }
             let id = ObjectIdentifier(touch)
             let def = caps[i].def
             if def.action == .knob {
                 guard knobTouch == nil else { continue }
                 knobTouch = id
-                knobStart = touch.location(in: self)
+                knobStart = point
                 knobSteps = 0
                 knobMoved = false
                 touchCell[id] = i
                 caps[i].setPressed(true)
                 continue
             }
-            if def.isLetter, letterTouch == nil, swipeAllowed {
+            touchCell[id] = i
+            haptic.impactOccurred(intensity: 0.55)
+            KeySounds.shared.play(def.sound)
+            caps[i].setPressed(true)
+            if def.isLetter, typingHelpAllowed, !swiping {
+                // Fast typing: the previous letter's finger is still down. It can't become a
+                // swipe any more, so type it now.
+                if let prev = letterTouch, !letterHeld, let pi = touchCell[prev] {
+                    holdTimer?.invalidate()
+                    commitLetterTap(cell: pi, point: letterTouchPoint)
+                    committedTouches.insert(prev)
+                }
                 // Wait to see whether this becomes a swipe, a tap or a hold.
                 letterTouch = id
-                swipeStart = touch.location(in: self)
-                swipePath = [swipeStart]
+                letterTouchPoint = point
+                swipePath = [point]
                 swiping = false
                 letterHeld = false
-                touchCell[id] = i
-                haptic.impactOccurred(intensity: 0.5)
-                KeySounds.shared.play(def.sound)
-                caps[i].setPressed(true)
                 holdTimer?.invalidate()
                 holdTimer = Timer.scheduledTimer(timeInterval: 0.42, target: self, selector: #selector(letterHoldFired),
                                                  userInfo: nil, repeats: false)
                 continue
             }
-            touchCell[id] = i
-            haptic.impactOccurred(intensity: 0.5)
-            KeySounds.shared.play(def.sound)
-            caps[i].setPressed(true)
-            if case let .key(sc) = def.action, sc == Scancode.backspace, fnLatch == .off, let last = lastSwipeText {
-                // Backspace right after a swipe removes the whole word.
-                for _ in 0..<last.count { input.tapRaw(Scancode.backspace) }
-                endSwipeContext()
-                continue
-            }
-            if !def.isLetter { endSwipeContext() }
             switch def.action {
             case let .modifier(m):
                 input.cycle(m)
@@ -246,6 +260,7 @@ final class LaptopKeyboardView: UIView {
                 input.release(Scancode.capsLock)
             case let .key(sc):
                 let code = (fnLatch != .off ? def.fnScancode : nil) ?? sc
+                if handleTypingKey(code, def: def) { continue }
                 touchScancode[id] = code
                 input.press(code)
                 startRepeat(code)
@@ -288,6 +303,10 @@ final class LaptopKeyboardView: UIView {
             let id = ObjectIdentifier(touch)
             guard let i = touchCell.removeValue(forKey: id) else { continue }
             if !touchCell.values.contains(i) { caps[i].setPressed(false) }
+            if committedTouches.remove(id) != nil {
+                KeySounds.shared.play(.up)
+                continue
+            }
             if id == letterTouch {
                 finishLetter(id: id, cell: i, cancelled: cancelled)
                 continue
@@ -313,10 +332,129 @@ final class LaptopKeyboardView: UIView {
         }
     }
 
-    // MARK: Swipe typing
+    // MARK: Typing help (swipe, autocorrect, suggestions)
 
-    private var swipeAllowed: Bool {
+    private var typingHelpAllowed: Bool {
         fnLatch == .off && input.latch(.ctrl) == .off && input.latch(.alt) == .off && input.latch(.win) == .off
+    }
+
+    /// Keys that end or edit a word. Returns true when the key press was fully handled here.
+    private func handleTypingKey(_ code: UInt32, def: KeyDef) -> Bool {
+        guard typingHelpAllowed else {
+            resetWord()
+            return false
+        }
+        if code == Scancode.backspace {
+            if case let .swipe(typed, _)? = undoable {
+                // Backspace right after a swipe removes the whole word.
+                erase(typed.count)
+                undoable = nil
+                pendingSpace = false
+                resetWord()
+                return true
+            }
+            undoable = nil
+            pendingSpace = false
+            if !currentWord.isEmpty {
+                currentWord.removeLast()
+                if !currentTaps.isEmpty { currentTaps.removeLast() }
+                refreshSuggestions()
+            }
+            return false
+        }
+        if def.isLetter { return false }
+        let punctuation: Set<UInt32> = [Scancode.space, Scancode.enter, Scancode.tab,
+                                        0x33, 0x34, 0x35, 0x27, 0x28, 0x1A, 0x1B, 0x2B, 0x0C, 0x0D, 0x29]
+        let digits: Set<UInt32> = [0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B]
+        // Shifted digits are punctuation (! @ # ...); plain digits just end the word below.
+        if punctuation.contains(code) || (digits.contains(code) && input.latch(.shift) != .off) {
+            pendingSpace = false
+            autocorrectCurrentWord(beforeSpace: code == Scancode.space && input.latch(.shift) == .off)
+            return false
+        }
+        // Arrows and other keys move the caret: whatever was being typed is no longer a word.
+        undoable = nil
+        pendingSpace = false
+        resetWord()
+        return false
+    }
+
+    private func autocorrectCurrentWord(beforeSpace: Bool) {
+        defer { resetWord(keepBar: true) }
+        undoable = nil
+        guard autocorrectOn, currentWord.count >= 2, let fix = currentSuggestions.correction, fix != currentWord else {
+            bar.clear()
+            return
+        }
+        erase(currentWord.count)
+        input.typeRaw(fix)
+        if beforeSpace {
+            undoable = .corrected(original: currentWord, typed: fix)
+            bar.show([.init(text: "\u{201C}\(currentWord)\u{201D}", highlighted: false),
+                      .init(text: fix, highlighted: true)])
+        } else {
+            bar.clear()
+        }
+    }
+
+    private func resetWord(keepBar: Bool = false) {
+        currentWord = ""
+        currentTaps = []
+        currentSuggestions = AutoCorrector.Suggestions(correction: nil, others: [])
+        if !keepBar { bar.clear() }
+    }
+
+    private func refreshSuggestions() {
+        guard !currentWord.isEmpty else {
+            bar.clear()
+            return
+        }
+        currentSuggestions = corrector.suggestions(for: currentWord, taps: currentTaps)
+        var items: [SuggestionBar.Item] = [.init(text: "\u{201C}\(currentWord)\u{201D}", highlighted: false)]
+        if let c = currentSuggestions.correction, autocorrectOn {
+            items.append(.init(text: c, highlighted: true))
+        }
+        items += currentSuggestions.others.map { .init(text: $0, highlighted: false) }
+        bar.show(Array(items.prefix(3)))
+    }
+
+    private func suggestionTapped(_ index: Int) {
+        KeySounds.shared.play(.down)
+        UISelectionFeedbackGenerator().selectionChanged()
+        switch undoable {
+        case let .corrected(original, typed)?:
+            // Put back what was typed (the bar's first item), keeping the space after it.
+            guard index == 0 else { return }
+            erase(typed.count + 1)
+            input.typeRaw(original + " ")
+            undoable = nil
+            bar.clear()
+            return
+        case let .swipe(typed, alternatives)?:
+            guard index < alternatives.count else { return }
+            let lead = typed.hasPrefix(" ") ? " " : ""
+            erase(typed.count)
+            let text = lead + alternatives[index]
+            input.typeRaw(text)
+            undoable = .swipe(typed: text, alternatives: alternatives)
+            bar.show(alternatives.map { .init(text: $0, highlighted: $0 == alternatives[index]) })
+            return
+        case nil:
+            break
+        }
+        // A suggestion for the word being typed: replace it and add a space.
+        guard !currentWord.isEmpty else { return }
+        var options = [currentWord]
+        if let c = currentSuggestions.correction, autocorrectOn { options.append(c) }
+        options += currentSuggestions.others
+        guard index < options.count else { return }
+        erase(currentWord.count)
+        input.typeRaw(options[index] + " ")
+        resetWord()
+    }
+
+    private func erase(_ count: Int) {
+        for _ in 0..<max(0, count) { input.tapRaw(Scancode.backspace) }
     }
 
     private func trackSwipe(_ touch: UITouch, event: UIEvent?) {
@@ -324,12 +462,11 @@ final class LaptopKeyboardView: UIView {
         for t in event?.coalescedTouches(for: touch) ?? [touch] { swipePath.append(t.location(in: self)) }
         let p = touch.location(in: self)
         if !swiping {
-            guard hypot(p.x - swipeStart.x, p.y - swipeStart.y) > unitWidth * 0.6,
+            guard hypot(p.x - letterTouchPoint.x, p.y - letterTouchPoint.y) > unitWidth * 0.6,
                   let j = cellIndex(at: p), j != startCell, caps[j].def.isLetter else { return }
             swiping = true
             holdTimer?.invalidate()
             caps[startCell].setPressed(false)
-            hideCandidates()
             trail.removeAllAnimations()
             trail.opacity = 1
             trail.isHidden = false
@@ -345,7 +482,8 @@ final class LaptopKeyboardView: UIView {
         guard let id = letterTouch, !swiping, let i = touchCell[id], case let .key(sc) = caps[i].def.action else { return }
         letterHeld = true
         commitPendingSpace()
-        endSwipeContext()
+        undoable = nil
+        resetWord()
         touchScancode[id] = sc
         input.press(sc)
         startRepeat(sc)
@@ -365,7 +503,6 @@ final class LaptopKeyboardView: UIView {
             if !cancelled { commitSwipe(swipePath) }
             return
         }
-        if !touchCell.values.contains(i) { caps[i].setPressed(false) }
         KeySounds.shared.play(.up)
         if letterHeld {
             letterHeld = false
@@ -373,11 +510,23 @@ final class LaptopKeyboardView: UIView {
                 if repeatScancode == code { stopRepeat() }
                 input.release(code)
             }
-        } else if !cancelled, case let .key(sc) = caps[i].def.action {
-            commitPendingSpace()
-            endSwipeContext()
-            input.press(sc)
-            input.release(sc)
+        } else if !cancelled {
+            commitLetterTap(cell: i, point: letterTouchPoint)
+        }
+    }
+
+    /// Types a tapped letter and adds it to the word being tracked for autocorrect.
+    private func commitLetterTap(cell i: Int, point: CGPoint) {
+        guard case let .key(sc) = caps[i].def.action else { return }
+        commitPendingSpace()
+        undoable = nil
+        let shifted = input.latch(.shift) != .off
+        input.press(sc)
+        input.release(sc)
+        if let c = caps[i].def.label.first {
+            currentWord.append(shifted ? Character(c.uppercased()) : Character(c.lowercased()))
+            currentTaps.append(point)
+            refreshSuggestions()
         }
     }
 
@@ -386,19 +535,13 @@ final class LaptopKeyboardView: UIView {
         pendingSpace = false
     }
 
-    /// Anything other than a swipe ends the "last swiped word" context.
-    private func endSwipeContext() {
-        lastSwipeText = nil
-        pendingSpace = false
-        hideCandidates()
-    }
-
     private func commitSwipe(_ path: [CGPoint]) {
         let words = decoder.decode(path)
         guard let best = words.first else {
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
             return
         }
+        let casing: (String) -> String
         switch input.latch(.shift) {
         case .once:
             casing = { $0.prefix(1).uppercased() + $0.dropFirst() }
@@ -408,67 +551,15 @@ final class LaptopKeyboardView: UIView {
         case .off:
             casing = { $0 }
         }
+        // A swipe right after a tapped word starts a new word.
+        if !currentWord.isEmpty { pendingSpace = true }
+        resetWord()
+        let alternatives = Array(words.map(casing).prefix(3))
         let text = (pendingSpace ? " " : "") + casing(best)
         input.typeRaw(text)
-        lastSwipeText = text
+        undoable = .swipe(typed: text, alternatives: alternatives)
         pendingSpace = true
-        showCandidates(words.map(casing), chosen: casing(best))
-    }
-
-    private func showCandidates(_ words: [String], chosen: String) {
-        for b in candidateButtons { b.removeFromSuperview() }
-        candidateButtons = words.prefix(4).map { w in
-            let b = UIButton(type: .custom)
-            b.setTitle(w, for: .normal)
-            b.isSelected = w == chosen
-            b.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
-            styleCandidate(b)
-            candidateView.addSubview(b)
-            return b
-        }
-        layoutCandidates()
-        candidateView.isHidden = words.count < 2
-        candidateTimer?.invalidate()
-        candidateTimer = Timer.scheduledTimer(timeInterval: 6, target: self, selector: #selector(hideCandidatesTimer),
-                                              userInfo: nil, repeats: false)
-    }
-
-    private func styleCandidate(_ b: UIButton) {
-        let p = skin.palette
-        b.setTitleColor(p.legend, for: .normal)
-        b.setTitleColor(p.latched, for: .selected)
-        b.titleLabel?.font = .systemFont(ofSize: 14, weight: b.isSelected ? .semibold : .regular)
-        b.titleLabel?.adjustsFontSizeToFitWidth = true
-        b.titleLabel?.minimumScaleFactor = 0.6
-    }
-
-    private func layoutCandidates() {
-        guard !candidateButtons.isEmpty else { return }
-        let w = candidateView.bounds.width / CGFloat(candidateButtons.count)
-        for (i, b) in candidateButtons.enumerated() {
-            b.frame = CGRect(x: CGFloat(i) * w, y: 0, width: w, height: candidateView.bounds.height)
-        }
-    }
-
-    @objc private func candidateTapped(_ sender: UIButton) {
-        guard let word = sender.title(for: .normal), let last = lastSwipeText else { return }
-        let lead = last.hasPrefix(" ") ? " " : ""
-        for _ in 0..<last.count { input.tapRaw(Scancode.backspace) }
-        let text = lead + word
-        input.typeRaw(text)
-        lastSwipeText = text
-        KeySounds.shared.play(.down)
-        for b in candidateButtons {
-            b.isSelected = b === sender
-            styleCandidate(b)
-        }
-    }
-
-    @objc private func hideCandidatesTimer() { hideCandidates() }
-
-    private func hideCandidates() {
-        candidateTimer?.invalidate()
-        candidateView.isHidden = true
+        bar.show(alternatives.map { .init(text: $0, highlighted: $0 == casing(best)) })
     }
 
     // MARK: Auto-repeat
@@ -489,6 +580,11 @@ final class LaptopKeyboardView: UIView {
     @objc private func repeatTick() {
         guard let code = repeatScancode else { stopRepeat(); return }
         input.repeatPress(code)
+        if code == Scancode.backspace, !currentWord.isEmpty {
+            currentWord.removeLast()
+            if !currentTaps.isEmpty { currentTaps.removeLast() }
+            refreshSuggestions()
+        }
     }
 
     private func stopRepeat() {
@@ -499,19 +595,24 @@ final class LaptopKeyboardView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil {
-            stopRepeat()
-            for code in touchScancode.values { input.release(code) }
-            touchScancode.removeAll()
-            touchCell.removeAll()
-            knobTouch = nil
-            letterTouch = nil
-            swiping = false
-            letterHeld = false
-            holdTimer?.invalidate()
-            trail.isHidden = true
-            endSwipeContext()
+        if window != nil {
+            KeySounds.shared.prepare()
+            return
         }
+        stopRepeat()
+        for code in touchScancode.values { input.release(code) }
+        touchScancode.removeAll()
+        touchCell.removeAll()
+        committedTouches.removeAll()
+        knobTouch = nil
+        letterTouch = nil
+        swiping = false
+        letterHeld = false
+        holdTimer?.invalidate()
+        trail.isHidden = true
+        undoable = nil
+        pendingSpace = false
+        resetWord()
     }
 
     // MARK: Key map (US layout)
@@ -521,8 +622,8 @@ final class LaptopKeyboardView: UIView {
         func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 1, _ h: CGFloat = 1) -> CGRect {
             CGRect(x: x, y: y, width: w, height: h)
         }
-        func key(_ label: String, _ sc: UInt32, _ frame: CGRect) {
-            k.append(KeyDef(label: label, action: .key(sc), frame: frame))
+        func key(_ label: String, _ sc: UInt32, _ frame: CGRect, fn: (String, UInt32)? = nil) {
+            k.append(KeyDef(label: label, action: .key(sc), fnLabel: fn?.0, fnScancode: fn?.1, frame: frame))
         }
         func word(_ label: String, _ action: Action, _ frame: CGRect, fn: (String, UInt32)? = nil,
                   sound: KeySounds.Kind = .down) {
@@ -533,80 +634,137 @@ final class LaptopKeyboardView: UIView {
             k.append(KeyDef(symbol: symbol, action: .key(sc), fnLabel: fn?.0, fnScancode: fn?.1,
                             style: .word, spoken: spoken, frame: frame))
         }
-        func blank(_ tint: Tint, _ sc: UInt32, _ spoken: String, _ frame: CGRect) {
-            k.append(KeyDef(action: .key(sc), style: .blank, tint: tint, spoken: spoken, frame: frame))
-        }
 
-        // Function row: Esc, F1–F9 in groups, mute and volume, the knob, Home, End, two accent keys.
-        blank(.mint, Scancode.escape, "escape", r(0, 0))
-        for n in 1...4 { word("F\(n)", .key(Scancode.function(n)), r(0.25 + CGFloat(n), 0)) }
-        for n in 5...8 { word("F\(n)", .key(Scancode.function(n)), r(0.5 + CGFloat(n), 0)) }
-        word("F9", .key(Scancode.function(9)), r(9.75, 0))
-        icon("speaker.slash.fill", Scancode.volumeMute, "mute", r(10.75, 0))
-        icon("speaker.wave.1.fill", Scancode.volumeDown, "volume down", r(11.75, 0))
-        icon("speaker.wave.3.fill", Scancode.volumeUp, "volume up", r(12.75, 0))
-        k.append(KeyDef(action: .knob, style: .blank, spoken: "volume knob", frame: r(14, 0)))
-        word("HOME", .key(Scancode.home), r(15, 0))
-        word("END", .key(Scancode.end), r(16, 0))
-        blank(.yellow, Scancode.printScreen, "print screen", r(17, 0))
-        blank(.red, Scancode.delete, "delete", r(18, 0))
+        // Top: Esc, the suggestion bar (drawn separately), and the volume knob.
+        k.append(KeyDef(action: .key(Scancode.escape), style: .blank, tint: .mint, spoken: "escape", frame: r(0, 0, 1, 0.8)))
+        k.append(KeyDef(action: .knob, style: .blank, spoken: "volume knob", frame: r(14, 0, 1, 0.8)))
 
-        // Number row
-        let y1: CGFloat = 1.2
+        // Number row; with Fn it is F1–F12.
+        let y1: CGFloat = 0.95
         let numbers: [(String, UInt32)] = [("` ~", 0x29), ("1 !", 0x02), ("2 @", 0x03), ("3 #", 0x04), ("4 $", 0x05),
                                            ("5 %", 0x06), ("6 ^", 0x07), ("7 &", 0x08), ("8 *", 0x09), ("9 (", 0x0A),
                                            ("0 )", 0x0B), ("- _", 0x0C), ("= +", 0x0D)]
-        for (i, n) in numbers.enumerated() { key(n.0, n.1, r(CGFloat(i), y1)) }
+        for (i, n) in numbers.enumerated() {
+            let fn: (String, UInt32)? = (1...12).contains(i) ? ("F\(i)", Scancode.function(i)) : nil
+            key(n.0, n.1, r(CGFloat(i), y1), fn: fn)
+        }
         word("BACKSPACE", .key(Scancode.backspace), r(13, y1, 2), fn: ("DELETE", Scancode.delete), sound: .big)
-        word("NUM", .key(Scancode.numLock), r(15, y1))
-        key("/", 0x135, r(16, y1)); key("*", 0x37, r(17, y1)); key("-", 0x4A, r(18, y1))
 
         // Top letter row
-        let y2: CGFloat = 2.2
+        let y2 = y1 + 1
         word("TAB", .key(Scancode.tab), r(0, y2, 1.5))
         let q: [(String, UInt32)] = [("Q", 0x10), ("W", 0x11), ("E", 0x12), ("R", 0x13), ("T", 0x14),
                                      ("Y", 0x15), ("U", 0x16), ("I", 0x17), ("O", 0x18), ("P", 0x19),
                                      ("[ {", 0x1A), ("] }", 0x1B)]
         for (i, c) in q.enumerated() { key(c.0, c.1, r(1.5 + CGFloat(i), y2)) }
         key("\\ |", 0x2B, r(13.5, y2, 1.5))
-        key("7", 0x47, r(15, y2)); key("8", 0x48, r(16, y2)); key("9", 0x49, r(17, y2))
-        key("+", 0x4E, r(18, y2, 1, 2))
 
         // Home row
-        let y3: CGFloat = 3.2
+        let y3 = y2 + 1
         word("CAPS", .caps, r(0, y3, 1.75))
         let a: [(String, UInt32)] = [("A", 0x1E), ("S", 0x1F), ("D", 0x20), ("F", 0x21), ("G", 0x22),
                                      ("H", 0x23), ("J", 0x24), ("K", 0x25), ("L", 0x26), ("; :", 0x27), ("' \"", 0x28)]
         for (i, c) in a.enumerated() { key(c.0, c.1, r(1.75 + CGFloat(i), y3)) }
         word("ENTER", .key(Scancode.enter), r(12.75, y3, 2.25), sound: .big)
-        key("4", 0x4B, r(15, y3)); key("5", 0x4C, r(16, y3)); key("6", 0x4D, r(17, y3))
 
         // Bottom letter row
-        let y4: CGFloat = 4.2
+        let y4 = y3 + 1
         word("SHIFT", .modifier(.shift), r(0, y4, 2.25), sound: .big)
         let z: [(String, UInt32)] = [("Z", 0x2C), ("X", 0x2D), ("C", 0x2E), ("V", 0x2F), ("B", 0x30),
                                      ("N", 0x31), ("M", 0x32), (", <", 0x33), (". >", 0x34), ("/ ?", 0x35)]
         for (i, c) in z.enumerated() { key(c.0, c.1, r(2.25 + CGFloat(i), y4)) }
-        word("SHIFT", .modifier(.shift), r(12.25, y4, 1.75), sound: .big)
-        icon("chevron.up", Scancode.up, "up", r(14, y4), fn: ("PG UP", Scancode.pageUp))
-        key("1", 0x4F, r(15, y4)); key("2", 0x50, r(16, y4)); key("3", 0x51, r(17, y4))
-        word("ENTER", .key(0x11C), r(18, y4, 1, 2), sound: .big)
+        word("SHIFT", .modifier(.shift), r(12.25, y4, 2.75), sound: .big)
 
-        // Space row
-        let y5: CGFloat = 5.2
-        word("WIN", .modifier(.win), r(0, y5, 1.25))
-        word("ALT GR", .modifier(.alt), r(1.25, y5, 1.25))
-        word("CTRL", .modifier(.ctrl), r(2.5, y5, 1.25))
-        k.append(KeyDef(action: .key(Scancode.space), style: .blank, sound: .space, spoken: "space", frame: r(3.75, y5, 6.25)))
+        // Space row with half-height arrows, like a laptop.
+        let y5 = y4 + 1
+        word("CTRL", .modifier(.ctrl), r(0, y5, 1.25))
+        word("FN", .fn, r(1.25, y5))
+        word("WIN", .modifier(.win), r(2.25, y5, 1.25))
+        word("ALT", .modifier(.alt), r(3.5, y5, 1.25))
+        k.append(KeyDef(action: .key(Scancode.space), style: .blank, sound: .space, spoken: "space", frame: r(4.75, y5, 5.25)))
         word("ALT", .modifier(.alt), r(10, y5))
-        word("FN", .fn, r(11, y5))
-        word("CTRL", .modifier(.ctrl), r(12, y5))
-        icon("chevron.left", Scancode.left, "left", r(13, y5), fn: ("HOME", Scancode.home))
-        icon("chevron.down", Scancode.down, "down", r(14, y5), fn: ("PG DN", Scancode.pageDown))
-        icon("chevron.right", Scancode.right, "right", r(15, y5), fn: ("END", Scancode.end))
-        key("0", 0x52, r(16, y5)); key(".", 0x53, r(17, y5))
+        word("CTRL", .modifier(.ctrl), r(11, y5))
+        icon("chevron.left", Scancode.left, "left", r(12, y5 + 0.5, 1, 0.5), fn: ("HOME", Scancode.home))
+        icon("chevron.up", Scancode.up, "up", r(13, y5, 1, 0.5), fn: ("PG UP", Scancode.pageUp))
+        icon("chevron.down", Scancode.down, "down", r(13, y5 + 0.5, 1, 0.5), fn: ("PG DN", Scancode.pageDown))
+        icon("chevron.right", Scancode.right, "right", r(14, y5 + 0.5, 1, 0.5), fn: ("END", Scancode.end))
         return k
     }()
+}
+
+/// The iPhone-style suggestion bar above the keys: up to three words, the likely one bold.
+@MainActor
+private final class SuggestionBar: UIView {
+    struct Item {
+        var text: String
+        var highlighted: Bool
+    }
+
+    var onTap: ((Int) -> Void)?
+    private var buttons: [UIButton] = []
+    private var dividers: [UIView] = []
+    private var palette: SkinPalette?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerRadius = 8
+        layer.cornerCurve = .continuous
+        for i in 0..<3 {
+            let b = UIButton(type: .custom)
+            b.tag = i
+            b.titleLabel?.adjustsFontSizeToFitWidth = true
+            b.titleLabel?.minimumScaleFactor = 0.6
+            b.titleLabel?.lineBreakMode = .byTruncatingMiddle
+            b.addTarget(self, action: #selector(tapped(_:)), for: .touchUpInside)
+            addSubview(b)
+            buttons.append(b)
+        }
+        for _ in 0..<2 {
+            let d = UIView()
+            addSubview(d)
+            dividers.append(d)
+        }
+        clear()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = bounds.width / 3
+        for (i, b) in buttons.enumerated() {
+            b.frame = CGRect(x: CGFloat(i) * w + 4, y: 0, width: w - 8, height: bounds.height)
+        }
+        for (i, d) in dividers.enumerated() {
+            d.frame = CGRect(x: CGFloat(i + 1) * w - 0.5, y: bounds.height * 0.25, width: 1, height: bounds.height * 0.5)
+        }
+    }
+
+    func apply(_ p: SkinPalette) {
+        palette = p
+        backgroundColor = p.keySide
+        for d in dividers { d.backgroundColor = p.legendDim.withAlphaComponent(0.35) }
+    }
+
+    func show(_ items: [Item]) {
+        let p = palette
+        for (i, b) in buttons.enumerated() {
+            if i < items.count {
+                b.isHidden = false
+                b.setTitle(items[i].text, for: .normal)
+                b.setTitleColor(items[i].highlighted ? (p?.latched ?? .white) : (p?.legend ?? .white), for: .normal)
+                b.titleLabel?.font = .systemFont(ofSize: 15, weight: items[i].highlighted ? .semibold : .regular)
+            } else {
+                b.isHidden = true
+            }
+        }
+        for (i, d) in dividers.enumerated() { d.isHidden = i + 1 >= items.count }
+    }
+
+    func clear() { show([]) }
+
+    @objc private func tapped(_ sender: UIButton) { onTap?(sender.tag) }
 }
 
 /// One keycap: a darker base for the sculpted sides, a lighter face on top, and the legend

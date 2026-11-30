@@ -85,7 +85,7 @@ struct LaptopChrome: View {
         let side = max(8, w * 0.025)
         let hingeH: CGFloat = 7
         let keyboardW = w - side * 2
-        let keyboardH = min(LaptopKeyboardView.preferredHeight(forWidth: keyboardW), (h - hingeH) * 0.64)
+        let keyboardH = min(LaptopKeyboardView.preferredHeight(forWidth: keyboardW), (h - hingeH) * 0.74)
         return VStack(spacing: 0) {
             // Hinge
             LinearGradient(colors: [Color(p.hinge), Color(p.deckTop)], startPoint: .top, endPoint: .bottom)
@@ -94,7 +94,7 @@ struct LaptopChrome: View {
                 .frame(width: keyboardW, height: keyboardH)
                 .padding(.top, side * 0.6)
             trackpad(p, width: w, side: side)
-                .padding(.vertical, side)
+                .padding(.vertical, side * 0.8)
         }
         .frame(width: w, height: h, alignment: .top)
         .background(
@@ -114,7 +114,7 @@ struct LaptopChrome: View {
                             .strokeBorder(Color(p.trackpadEdge), lineWidth: 1)
                     )
             )
-            .frame(width: w * 0.6)
+            .frame(width: w * 0.46)
             .frame(maxHeight: .infinity)
             .frame(maxWidth: .infinity)
             .accessibilityLabel("Trackpad")
