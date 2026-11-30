@@ -348,7 +348,7 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
             ctx.cgContext.setShadow(offset: .zero, blur: 0, color: nil)
             UIColor.black.setStroke()
             p.lineWidth = max(1.2, s * 0.9)
-            p.lineJoin = .round
+            p.lineJoinStyle = .round
             p.stroke()
         }.cgImage!
         bigArrowCache = (height, image)
