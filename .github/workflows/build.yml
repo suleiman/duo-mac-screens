@@ -90,7 +90,7 @@ jobs:
       # Over-the-air install: sign with the development certificate and profile from the
       # repository secrets and lay out the install page for GitHub Pages (main only).
       - name: Sign for over-the-air install
-        if: env.HAS_SIGNING == 'true' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+        if: env.HAS_SIGNING == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
           IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
@@ -98,7 +98,7 @@ jobs:
         run: |
           bash scripts/sign-ota.sh build/Build/Products/Release-iphoneos/Foldside.app site             "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
       - uses: actions/upload-pages-artifact@v3
-        if: env.HAS_SIGNING == 'true' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+        if: env.HAS_SIGNING == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           path: site
       - uses: actions/upload-artifact@v4
@@ -122,7 +122,7 @@ jobs:
   pages:
     name: Install page (GitHub Pages)
     needs: ios
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
       pages: write
