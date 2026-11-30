@@ -62,6 +62,32 @@ final class InputController: ObservableObject {
         withModifiers { session?.tap(scancode) }
     }
 
+    /// Modifiers pressed on behalf of each on-screen key that is currently down.
+    private var modifiersForKey: [UInt32: [Modifier]] = [:]
+
+    /// On-screen laptop keyboard: a key went down. Latched modifiers go down with it.
+    func press(_ scancode: UInt32) {
+        guard let session else { return }
+        let active = Modifier.allCases.filter { latch($0) != .off && !heldHardware.contains($0.scancode) }
+        for m in active { session.key(m.scancode, down: true) }
+        session.key(scancode, down: true)
+        modifiersForKey[scancode] = active
+    }
+
+    /// Auto-repeat while an on-screen key is held: another key-down, as a real keyboard sends.
+    func repeatPress(_ scancode: UInt32) {
+        session?.key(scancode, down: true)
+    }
+
+    /// On-screen laptop keyboard: the key came back up. One-shot latches are used up.
+    func release(_ scancode: UInt32) {
+        guard let session else { return }
+        session.key(scancode, down: false)
+        let active = modifiersForKey.removeValue(forKey: scancode) ?? []
+        for m in active.reversed() { session.key(m.scancode, down: false) }
+        for m in active where latch(m) == .once { latches[m] = .off }
+    }
+
     /// Text from the software keyboard.
     func insert(_ text: String) {
         guard let session else { return }

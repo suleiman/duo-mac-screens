@@ -6,17 +6,38 @@ struct ControlDock: View {
     @ObservedObject var controller: SessionController
     @Binding var showGestureHelp: Bool
     let onClose: () -> Void
+    /// In laptop layout, the PC's screen inside the lid: the dock stays there, off the keyboard.
+    var area: CGRect? = nil
 
-    @AppStorage("dock.anchor") private var anchorRaw = DockAnchor.bottomCenter.rawValue
+    @AppStorage("dock.anchor") private var fullAnchorRaw = DockAnchor.bottomCenter.rawValue
+    @AppStorage("dock.anchor.laptop") private var laptopAnchorRaw = DockAnchor.topTrailing.rawValue
     @AppStorage("dock.collapsed") private var collapsed = false
+    @AppStorage(Skin.storageKey) private var skinRaw = Skin.graphite.rawValue
     @GestureState private var drag: CGSize = .zero
+
+    private var anchorRaw: Int {
+        get { area == nil ? fullAnchorRaw : laptopAnchorRaw }
+        nonmutating set { if area == nil { fullAnchorRaw = newValue } else { laptopAnchorRaw = newValue } }
+    }
 
     private var anchor: DockAnchor { DockAnchor(rawValue: anchorRaw) ?? .bottomCenter }
 
     var body: some View {
+        if let area {
+            positioned
+                .frame(width: area.width, height: area.height)
+                .offset(x: area.minX, y: area.minY)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            positioned
+        }
+    }
+
+    private var positioned: some View {
         GeometryReader { geo in
-            let inset = EdgeInsets(top: max(geo.safeAreaInsets.top, 14), leading: max(geo.safeAreaInsets.leading, 14),
-                                   bottom: max(geo.safeAreaInsets.bottom, 14), trailing: max(geo.safeAreaInsets.trailing, 14))
+            let edge: CGFloat = area == nil ? 14 : 6
+            let inset = EdgeInsets(top: max(geo.safeAreaInsets.top, edge), leading: max(geo.safeAreaInsets.leading, edge),
+                                   bottom: max(geo.safeAreaInsets.bottom, edge), trailing: max(geo.safeAreaInsets.trailing, edge))
             dock
                 .offset(drag)
                 .gesture(
@@ -55,8 +76,10 @@ struct ControlDock: View {
                 .buttonStyle(DockButtonStyle(active: false))
                 .accessibilityLabel("Hide controls")
 
-                dockButton(controller.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard",
-                           "Keyboard", active: controller.keyboardVisible) { controller.toggleKeyboard() }
+                if controller.layout != .laptop {
+                    dockButton(controller.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard",
+                               "Keyboard", active: controller.keyboardVisible) { controller.toggleKeyboard() }
+                }
 
                 dockButton(controller.inputMode == .trackpad ? "rectangle.and.hand.point.up.left.filled" : "hand.point.up.left.fill",
                            controller.inputMode == .trackpad ? "Trackpad mode" : "Touch mode",
@@ -86,6 +109,9 @@ struct ControlDock: View {
                     Section("View") {
                         Picker("Layout", selection: Binding(get: { controller.layout }, set: { controller.setLayout($0) })) {
                             ForEach(SessionLayout.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
+                        }
+                        Picker("Laptop look", selection: $skinRaw) {
+                            ForEach(Skin.allCases) { Text($0.label).tag($0.rawValue) }
                         }
                         Picker("Input", selection: $controller.inputMode) {
                             ForEach(InputMode.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }

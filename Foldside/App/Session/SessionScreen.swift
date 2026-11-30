@@ -7,7 +7,9 @@ struct SessionScreen: View {
     @State private var showGestureHelp = false
     @State private var showPairing = false
     @State private var showLog = false
+    @AppStorage(Skin.storageKey) private var skinRaw = Skin.graphite.rawValue
 
+    private var skin: Skin { Skin(rawValue: skinRaw) ?? .graphite }
     private let store: ConnectionStore
 
     init(connection: Connection, store: ConnectionStore) {
@@ -18,20 +20,30 @@ struct SessionScreen: View {
 
     var body: some View {
         GeometryReader { geo in
-            VStack(spacing: 0) {
+            let laptop = controller.layout == .laptop
+            let lg = LaptopGeometry(size: geo.size, split: controller.laptopSplit(for: geo.size))
+            let screen = laptop ? lg.screenRect : CGRect(origin: .zero, size: geo.size)
+            ZStack(alignment: .topLeading) {
+                if laptop {
+                    LaptopChrome(controller: controller, geometry: lg, skin: skin)
+                        .transition(.opacity)
+                }
+                // Always the same view instance, only moved and resized between layouts.
                 DesktopContainer(controller: controller)
                     .overlay {
                         PhaseOverlay(session: controller.session, controller: controller, onClose: close,
                                      onPair: { showPairing = true }, onShowLog: { showLog = true })
                     }
-
-                if controller.layout == .laptop {
-                    TrackpadDeck(controller: controller)
-                        .frame(height: controller.deckHeight(for: geo.size))
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+                    .clipShape(RoundedRectangle(cornerRadius: laptop ? 4 : 0, style: .continuous))
+                    .frame(width: screen.width, height: screen.height)
+                    .padding(.leading, screen.minX)
+                    .padding(.top, screen.minY)
             }
-            .overlay { ControlDock(controller: controller, showGestureHelp: $showGestureHelp, onClose: close) }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .overlay {
+                ControlDock(controller: controller, showGestureHelp: $showGestureHelp, onClose: close,
+                            area: laptop ? screen : nil)
+            }
             .onAppear { controller.screenChanged(geo.size) }
             .onChange(of: geo.size) { _, size in controller.screenChanged(size) }
         }
@@ -180,7 +192,7 @@ struct GestureHelpView: View {
                 }
                 Section("On iPhone Duo") {
                     Label("Folding or unfolding refits the PC's screen to the 5.4″ cover or the 7.6″ inner screen. Pinch to zoom in on details.", systemImage: "iphone.gen3")
-                    Label("Open it, turn it to portrait and bend it like a laptop: the desktop sits above the fold, the trackpad below.", systemImage: "laptopcomputer")
+                    Label("Hold it in portrait and bend it like a laptop: the PC's screen sits in the lid above the fold, the keyboard and trackpad below.", systemImage: "laptopcomputer")
                     Label("Pick Full screen or Laptop for each way you hold the phone; Foldside remembers it.", systemImage: "rectangle.on.rectangle")
                 }
             }

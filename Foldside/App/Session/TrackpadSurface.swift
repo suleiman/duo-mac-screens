@@ -1,99 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// Bottom half of Laptop layout: a laptop-style trackpad with click buttons and
-/// the PC key strip. Works regardless of the desktop's input mode.
-struct TrackpadDeck: View {
-    @ObservedObject var controller: SessionController
-
-    var body: some View {
-        VStack(spacing: 10) {
-            KeyStripRepresentable(input: controller.input)
-                .frame(height: 50)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-            TrackpadSurfaceRepresentable(controller: controller)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color(white: 0.16))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-                        )
-                )
-                .overlay(alignment: .center) {
-                    Text("Trackpad")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.18))
-                        .allowsHitTesting(false)
-                }
-
-            HStack(spacing: 10) {
-                ClickButton(label: "Left") { down in controller.clickButton(.left, down: down) }
-                ClickButton(label: "Right") { down in controller.clickButton(.right, down: down) }
-                    .frame(maxWidth: 140)
-                Button {
-                    controller.toggleKeyboard()
-                } label: {
-                    Image(systemName: controller.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard")
-                        .font(.title3)
-                        .frame(width: 56, height: 48)
-                        .background(Color(white: 0.2), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .foregroundStyle(.white)
-                .accessibilityLabel("Keyboard")
-            }
-            .frame(height: 48)
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
-        .background(Color(white: 0.09))
-    }
-}
-
-/// A press-and-hold capable mouse button (hold Left + move on the trackpad = drag).
-private struct ClickButton: View {
-    let label: String
-    let action: (Bool) -> Void
-    @State private var pressed = false
-
-    var body: some View {
-        Text(label)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white.opacity(0.85))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(white: pressed ? 0.32 : 0.2), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        if !pressed {
-                            pressed = true
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            action(true)
-                        }
-                    }
-                    .onEnded { _ in
-                        pressed = false
-                        action(false)
-                    }
-            )
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("\(label) click")
-    }
-}
-
 extension SessionController {
     func clickButton(_ button: MouseButton, down: Bool) {
         session.button(button, down: down, at: desktopView.cursorRemote)
     }
-}
-
-struct KeyStripRepresentable: UIViewRepresentable {
-    let input: InputController
-    func makeUIView(context: Context) -> KeyStripView { KeyStripView(input: input, showsHideButton: false) }
-    func updateUIView(_ uiView: KeyStripView, context: Context) {}
 }
 
 struct TrackpadSurfaceRepresentable: UIViewRepresentable {

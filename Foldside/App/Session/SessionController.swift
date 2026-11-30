@@ -98,28 +98,37 @@ final class SessionController: ObservableObject {
         screenSize = size
         let newPosture = Posture(screenSize: size)
         posture = newPosture
+        var line = "Screen: window \(Int(size.width))×\(Int(size.height)) pt"
+        if let screen = desktopView.window?.windowScene?.screen {
+            line += ", display \(Int(screen.bounds.width))×\(Int(screen.bounds.height)) pt"
+                + ", native \(Int(screen.nativeBounds.width))×\(Int(screen.nativeBounds.height)) px @\(screen.nativeScale)x"
+        }
+        ml_log_line(line + ", posture \(newPosture.rawValue)")
         let remembered = UserDefaults.standard.string(forKey: layoutKey).flatMap(SessionLayout.init(rawValue:))
         withAnimation(.snappy) { layout = remembered ?? defaultLayout }
     }
 
-    /// Open + portrait puts the Duo's fold horizontally across the middle: that's how you
-    /// hold it half-closed like a laptop, so start there. Everything else starts full screen.
+    /// Any phone held in portrait starts as a laptop: the PC's screen in the lid, keyboard and
+    /// trackpad below. On an open iPhone Duo the split lands on the fold. Landscape and iPad
+    /// start full screen.
     private var defaultLayout: SessionLayout {
-        posture == .unfolded && screenSize.height > screenSize.width ? .laptop : .full
+        posture != .tablet && screenSize.height > screenSize.width ? .laptop : .full
     }
 
-    /// Height of the trackpad deck in Laptop layout. On an unfolded Duo the split sits
-    /// exactly on the hinge so nothing important is drawn across the fold.
-    func deckHeight(for size: CGSize) -> CGFloat {
+    /// Where the lid ends and the keyboard deck begins, from the top of the window.
+    /// On an unfolded Duo it sits exactly on the hinge so nothing is drawn across the fold;
+    /// elsewhere the window is split in half, like the pictures of a laptop it imitates.
+    func laptopSplit(for size: CGSize) -> CGFloat {
         if posture.hasHinge, DuoSpec.hinge(in: size).axis == .horizontal {
-            return size.height - DuoSpec.hinge(in: size).position
+            return DuoSpec.hinge(in: size).position
         }
-        return max(220, size.height * 0.46)
+        return (size.height / 2).rounded()
     }
 
+    /// Version 2 of the key: the laptop layout changed, so earlier choices start over.
     private var layoutKey: String {
         let orientation = screenSize.width > screenSize.height ? "landscape" : "portrait"
-        return "layout.\(posture.rawValue).\(orientation)"
+        return "layout.v2.\(posture.rawValue).\(orientation)"
     }
 
     func setLayout(_ l: SessionLayout) {

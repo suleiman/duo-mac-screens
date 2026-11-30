@@ -23,15 +23,20 @@ Everything is encoded in `Foldside/App/Models/DuoSpec.swift`.
 |---|---|
 | Closed (cover, 466 × 678 pt) | Full-screen desktop, sized to the cover screen |
 | Open like a book (890 × 626 pt landscape) | Full-screen desktop up to native 2670 × 1878 px (Retina) |
-| Open, turned to portrait, half-closed (626 × 890 pt) | **Laptop layout by default**: desktop above the fold, trackpad and keys below, split exactly at the hinge |
+| Open, turned to portrait, half-closed (626 × 890 pt) | **Laptop layout by default**: the PC's screen in the lid above the fold, a full keyboard and trackpad below, split exactly at the hinge |
 | iPad | Treated as a tablet with no hinge; full screen by default |
 
 ## What it does
 
 **Made for folding**
-- **Laptop layout.** The PC's screen sits on the top half and a trackpad, click buttons
-  and PC keys fill the bottom half, split exactly at the hinge. Hold the open phone
-  half-folded and it works like a tiny laptop.
+- **Laptop layout.** The PC's screen sits in a lid on the top half; a full Windows laptop
+  keyboard and a trackpad between palm rests fill the bottom half, split exactly at the hinge.
+  Hold the open phone half-folded and it works like a tiny laptop. It is the default whenever
+  a phone is held in portrait.
+- **On-screen keyboard.** Real key-down/key-up events with multi-touch and auto-repeat.
+  Ctrl, Alt, Shift and Win are sticky (tap once for the next key, twice to lock).
+  Fn turns the arrows into Home/End/PgUp/PgDn and Backspace into Delete.
+- **Looks.** Graphite, Silver or Retro, from the session's ⋯ menu (Laptop look).
 - **Refits on fold/unfold.** The stream keeps its size (Sunshine scales the PC's screen to
   it; the PC's own resolution never changes), and Foldside refits it to the cover or inner
   screen. Pinch to zoom up to 6×.
@@ -68,7 +73,7 @@ Foldside/Bridge/MLStream.{h,c}    C glue: stream start/stop, VideoToolbox decode
 Foldside/Bridge/MLCrypto.{h,c}    OpenSSL pairing crypto (client cert, AES, signatures)
 Foldside/App/Stream/              Sunshine HTTP/pairing client, stream session, key tables
 Foldside/App/Desktop/             Metal renderer, gesture/keyboard view, key strip
-Foldside/App/Session/             Session screen, control dock, laptop trackpad deck
+Foldside/App/Session/             Session screen, control dock, laptop lid, keyboard and trackpad
 Foldside/App/Library/             Computer list, editor, pairing, settings, setup guide
 scripts/build-deps-ios.sh         Builds OpenSSL static libs for iOS → Vendor/
 scripts/test-core-linux.sh        Builds moonlight-common-c and runs the crypto unit test
