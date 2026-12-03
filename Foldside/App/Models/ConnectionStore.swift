@@ -82,6 +82,7 @@ final class ConnectionStore: ObservableObject {
 
     func clearServerCertificate(for id: UUID) {
         Keychain.delete(account: "server-" + id.uuidString)
+        ClientIdentity.forget(for: id)
         objectWillChange.send()
     }
 

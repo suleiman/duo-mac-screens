@@ -164,7 +164,9 @@ final class PairingAttempt: ObservableObject {
         // to drop it rather than failing straight away.
         let deadline = Date().addingTimeInterval(330)
         do {
-            let identity = try await Task.detached { try ClientIdentity.load() }.value
+            // A fresh certificate per pairing: Sunshine adds an entry on every PIN and refuses
+            // a certificate stored twice, so reusing one would lock this phone out.
+            let identity = try await Task.detached { try ClientIdentity.generate() }.value
             let ep = connection.endpoint
             let client = GameStreamClient(host: ep.host, httpPort: ep.port, identity: identity, serverCertPEM: nil)
             _ = try await client.serverInfo(https: false) // reachable?
@@ -177,6 +179,7 @@ final class PairingAttempt: ObservableObject {
                 do {
                     let cert = try await client.pair(pin: pin)
                     reveal.cancel()
+                    identity.save(for: connection.id)
                     store.setServerCertificate(cert, for: connection.id)
                     state = .paired
                     UINotificationFeedbackGenerator().notificationOccurred(.success)

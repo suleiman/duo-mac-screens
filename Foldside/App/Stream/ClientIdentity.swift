@@ -142,43 +142,84 @@ extension Data {
     }
 }
 
-/// This phone's GameStream client certificate. Created once, kept in the Keychain
-/// (this device only), and shared by every paired PC — that's how Sunshine knows us.
+/// This phone's GameStream client certificate, kept in the Keychain (this device only).
+///
+/// Each PC gets its own certificate, made fresh every time it is paired. Sunshine adds a
+/// new client entry on every successful PIN and only accepts a certificate that matches
+/// exactly one entry, so pairing again with the same certificate would lock the phone out.
+/// PCs paired before this change keep using the shared certificate until paired again.
 final class ClientIdentity: @unchecked Sendable {
     let certPEM: Data
     let keyPEM: Data
     let identity: SecIdentity
+    private let p12: Data
 
-    private init(certPEM: Data, keyPEM: Data, identity: SecIdentity) {
+    private init(certPEM: Data, keyPEM: Data, p12: Data, identity: SecIdentity) {
         self.certPEM = certPEM
         self.keyPEM = keyPEM
+        self.p12 = p12
         self.identity = identity
     }
 
     private static let lock = NSLock()
-    private static var cached: ClientIdentity?
+    private static var cached: [String: ClientIdentity] = [:]
 
-    /// Loads the identity, creating it on first use (RSA key generation takes ~1 s).
+    private static func prefix(for id: UUID?) -> String {
+        id.map { "client-\($0.uuidString)" } ?? "client"
+    }
+
+    /// The certificate to stream to this PC with: its own if it has one, else the shared one.
+    static func load(for id: UUID) throws -> ClientIdentity {
+        if let own = stored(prefix(for: id)) { return own }
+        return try load()
+    }
+
+    /// The shared certificate, created on first use (RSA key generation takes ~1 s).
     static func load() throws -> ClientIdentity {
+        if let shared = stored(prefix(for: nil)) { return shared }
+        let made = try generate()
+        made.save(prefix(for: nil))
+        ml_log_line("Created a new client certificate")
+        return made
+    }
+
+    /// A new certificate that isn't saved until `save(for:)` is called.
+    static func generate() throws -> ClientIdentity {
+        let made = try Crypto.generateIdentity()
+        return ClientIdentity(certPEM: made.certPEM, keyPEM: made.keyPEM, p12: made.p12,
+                              identity: try importP12(made.p12))
+    }
+
+    /// Makes this the certificate used for the given PC from now on.
+    func save(for id: UUID) { save(Self.prefix(for: id)) }
+
+    static func forget(for id: UUID) {
+        let p = prefix(for: id)
+        lock.lock()
+        cached[p] = nil
+        lock.unlock()
+        for suffix in [".crt", ".key", ".p12"] { Keychain.delete(account: p + suffix) }
+    }
+
+    private func save(_ prefix: String) {
+        Keychain.setData(certPEM, account: prefix + ".crt")
+        Keychain.setData(keyPEM, account: prefix + ".key")
+        Keychain.setData(p12, account: prefix + ".p12")
+        Self.lock.lock()
+        Self.cached[prefix] = self
+        Self.lock.unlock()
+    }
+
+    private static func stored(_ prefix: String) -> ClientIdentity? {
         lock.lock()
         defer { lock.unlock() }
-        if let cached { return cached }
-        if let cert = Keychain.getData(account: "client.crt"),
-           let key = Keychain.getData(account: "client.key"),
-           let p12 = Keychain.getData(account: "client.p12"),
-           let identity = try? importP12(p12) {
-            let id = ClientIdentity(certPEM: cert, keyPEM: key, identity: identity)
-            cached = id
-            return id
-        }
-        let made = try Crypto.generateIdentity()
-        let identity = try importP12(made.p12)
-        Keychain.setData(made.certPEM, account: "client.crt")
-        Keychain.setData(made.keyPEM, account: "client.key")
-        Keychain.setData(made.p12, account: "client.p12")
-        ml_log_line("Created a new client certificate")
-        let id = ClientIdentity(certPEM: made.certPEM, keyPEM: made.keyPEM, identity: identity)
-        cached = id
+        if let hit = cached[prefix] { return hit }
+        guard let cert = Keychain.getData(account: prefix + ".crt"),
+              let key = Keychain.getData(account: prefix + ".key"),
+              let p12 = Keychain.getData(account: prefix + ".p12"),
+              let identity = try? importP12(p12) else { return nil }
+        let id = ClientIdentity(certPEM: cert, keyPEM: key, p12: p12, identity: identity)
+        cached[prefix] = id
         return id
     }
 

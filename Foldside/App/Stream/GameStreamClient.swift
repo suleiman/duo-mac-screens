@@ -211,7 +211,12 @@ final class GameStreamClient: @unchecked Sendable {
             let clientSecretSignature = try Crypto.sign(clientSecret, keyPEM: identity.keyPEM)
             let pairingSecret = clientSecret + clientSecretSignature
             _ = try await pairStep([("clientpairingsecret", pairingSecret.hexString)])
-            _ = try await pairStep([("phrase", "pairchallenge")], https: true)
+            do {
+                _ = try await pairStep([("phrase", "pairchallenge")], https: true)
+            } catch GameStreamError.notPaired {
+                throw GameStreamError.pairing("Sunshine took the PIN but then refused this phone's certificate. "
+                    + "Remove the old entries for this phone in Sunshine's Clients list, then try again.")
+            }
         } catch {
             _ = try? await request(https: false, "unpair", [], timeout: 5)
             throw error

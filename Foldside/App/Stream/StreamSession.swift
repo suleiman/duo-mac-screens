@@ -106,7 +106,8 @@ final class StreamSession: ObservableObject {
                 return
             }
             status("Preparing this phone's certificate…")
-            let identity = try await Task.detached { try ClientIdentity.load() }.value
+            let connectionID = connection.id
+            let identity = try await Task.detached { try ClientIdentity.load(for: connectionID) }.value
             let ep = connection.endpoint
             let client = GameStreamClient(host: ep.host, httpPort: ep.port, identity: identity, serverCertPEM: serverCert)
 
