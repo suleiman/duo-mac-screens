@@ -11,7 +11,8 @@
 set -euo pipefail
 
 APP_SRC="$1"
-SITE="$2"
+mkdir -p "$2"
+SITE="$(cd "$2" && pwd)"   # absolute: the zip below runs from inside $WORK
 BASE_URL="${3%/}"
 WORK="${RUNNER_TEMP:-/tmp}/ota-sign"
 rm -rf "$WORK" && mkdir -p "$WORK" "$SITE"
