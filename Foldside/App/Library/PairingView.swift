@@ -8,28 +8,22 @@ struct PairingView: View {
 
     @EnvironmentObject private var store: ConnectionStore
     @Environment(\.dismiss) private var dismiss
-    @State private var pin = PairingView.makePIN()
-    @State private var state: PairState = .working("Contacting Sunshine…")
-    @State private var task: Task<Void, Never>?
+    @ObservedObject private var attempt: PairingAttempt
     @State private var showLog = false
 
     init(connection: Connection, onPaired: @escaping () -> Void = {}) {
         self.connection = connection
         self.onPaired = onPaired
+        attempt = PairingAttempt.current(for: connection.id)
     }
 
-    enum PairState: Equatable {
-        case working(String)
-        case waitingForPIN
-        case paired
-        case failed(String)
-    }
+    private var pin: String { attempt.pin }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 22) {
-                    switch state {
+                    switch attempt.state {
                     case let .working(text):
                         ProgressView(text).padding(.top, 40)
                     case .waitingForPIN:
@@ -51,7 +45,8 @@ struct PairingView: View {
                             Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center)
                             HStack {
                                 Button("Details") { showLog = true }.buttonStyle(.bordered)
-                                Button("Try again") { start() }.buttonStyle(.borderedProminent)
+                                Button("Try again") { attempt.start(connection: connection, store: store) }
+                                    .buttonStyle(.borderedProminent)
                             }
                             .controlSize(.large)
                         }
@@ -66,15 +61,16 @@ struct PairingView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(state == .paired ? "Done" : "Cancel") {
-                        if state == .paired { finish() } else { task?.cancel(); dismiss() }
+                    // Cancel only closes the sheet. The request keeps waiting on the PC, so
+                    // reopening shows the same PIN instead of colliding with it.
+                    Button(attempt.state == .paired ? "Done" : "Cancel") {
+                        if attempt.state == .paired { finish() } else { dismiss() }
                     }
                 }
             }
             .sheet(isPresented: $showLog) { LogView() }
         }
-        .onAppear { if task == nil { start() } }
-        .onDisappear { task?.cancel() }
+        .onAppear { if !attempt.isRunning { attempt.start(connection: connection, store: store) } }
     }
 
     private var pinCard: some View {
@@ -118,36 +114,93 @@ struct PairingView: View {
         }
     }
 
-    private func start() {
-        task?.cancel()
-        pin = Self.makePIN()
-        state = .working("Contacting Sunshine…")
-        let connection = connection
-        let pin = pin
-        task = Task {
-            do {
-                let identity = try await Task.detached { try ClientIdentity.load() }.value
-                let ep = connection.endpoint
-                let client = GameStreamClient(host: ep.host, httpPort: ep.port, identity: identity, serverCertPEM: nil)
-                _ = try await client.serverInfo(https: false) // reachable?
-                if Task.isCancelled { return }
-                state = .waitingForPIN
-                let cert = try await client.pair(pin: pin)
-                if Task.isCancelled { return }
-                store.setServerCertificate(cert, for: connection.id)
-                state = .paired
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-            } catch {
-                if Task.isCancelled { return }
-                ml_log_line("Pairing failed: \(error.localizedDescription)")
-                state = .failed(error.localizedDescription)
-            }
-        }
-    }
-
     private func finish() {
         dismiss()
         onPaired()
+    }
+}
+
+/// One pairing request per PC, kept outside the sheet. Sunshine holds a pending request
+/// until its PIN is typed or 5 minutes pass, and refuses a second one from this phone
+/// meanwhile (409). So closing the sheet, folding the phone or rotating it leaves the
+/// request running, and reopening shows the same PIN.
+@MainActor
+final class PairingAttempt: ObservableObject {
+    enum State: Equatable {
+        case working(String)
+        case waitingForPIN
+        case paired
+        case failed(String)
+    }
+
+    @Published private(set) var pin = PairingAttempt.makePIN()
+    @Published private(set) var state: State = .working("Contacting Sunshine…")
+    private var task: Task<Void, Never>?
+
+    var isRunning: Bool { task != nil }
+
+    private static var attempts: [UUID: PairingAttempt] = [:]
+
+    static func current(for id: UUID) -> PairingAttempt {
+        if let a = attempts[id] { return a }
+        let a = PairingAttempt()
+        attempts[id] = a
+        return a
+    }
+
+    func start(connection: Connection, store: ConnectionStore) {
+        guard task == nil else { return }
+        pin = Self.makePIN()
+        state = .working("Contacting Sunshine…")
+        let pin = pin
+        task = Task { [weak self] in
+            await self?.run(connection: connection, pin: pin, store: store)
+            self?.task = nil
+        }
+    }
+
+    private func run(connection: Connection, pin: String, store: ConnectionStore) async {
+        // If an earlier request from this phone is still open on the PC, wait for Sunshine
+        // to drop it rather than failing straight away.
+        let deadline = Date().addingTimeInterval(330)
+        do {
+            let identity = try await Task.detached { try ClientIdentity.load() }.value
+            let ep = connection.endpoint
+            let client = GameStreamClient(host: ep.host, httpPort: ep.port, identity: identity, serverCertPEM: nil)
+            _ = try await client.serverInfo(https: false) // reachable?
+            while true {
+                // Show the PIN once the request is actually waiting, not when it bounces off a 409.
+                let reveal = Task { [weak self] in
+                    try await Task.sleep(for: .seconds(1.2))
+                    self?.state = .waitingForPIN
+                }
+                do {
+                    let cert = try await client.pair(pin: pin)
+                    reveal.cancel()
+                    store.setServerCertificate(cert, for: connection.id)
+                    state = .paired
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    return
+                } catch GameStreamError.server(409, _) where Date() < deadline {
+                    reveal.cancel()
+                    ml_log_line("Pairing: the PC still has an earlier request from this phone open; retrying")
+                    state = .working("The PC is still holding an earlier pairing request from this phone. "
+                        + "Cancel it on Sunshine's PIN page, or wait up to 5 minutes; Foldside keeps retrying.")
+                    try await Task.sleep(for: .seconds(10))
+                } catch {
+                    reveal.cancel()
+                    throw error
+                }
+            }
+        } catch {
+            ml_log_line("Pairing failed: \(error.localizedDescription)")
+            if case GameStreamError.server(409, _)? = error as? GameStreamError {
+                state = .failed("The PC is still holding an earlier pairing request from this phone. "
+                    + "Cancel it on Sunshine's PIN page, then try again.")
+            } else {
+                state = .failed(error.localizedDescription)
+            }
+        }
     }
 
     private static func makePIN() -> String {

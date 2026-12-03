@@ -156,10 +156,17 @@ final class GameStreamClient: @unchecked Sendable {
         let aesKey = hash(salt + Data(pin.utf8)).prefix(16)
 
         ml_log_line("Pairing: waiting for the PIN to be entered on the PC")
-        let r1 = try await request(https: false, "pair", [
-            ("devicename", Self.deviceName), ("updateState", "1"), ("phrase", "getservercert"),
-            ("salt", salt.hexString), ("clientcert", identity.certPEM.hexString),
-        ], timeout: 300)
+        let r1: XMLNode
+        do {
+            // Sunshine drops an unanswered request after 5 minutes; wait a little longer
+            // so its own answer arrives instead of a local timeout.
+            r1 = try await request(https: false, "pair", [
+                ("devicename", Self.deviceName), ("updateState", "1"), ("phrase", "getservercert"),
+                ("salt", salt.hexString), ("clientcert", identity.certPEM.hexString),
+            ], timeout: 330)
+        } catch GameStreamError.server(408, _) {
+            throw GameStreamError.pairing("The PIN wasn't entered on the PC within 5 minutes.")
+        }
         guard r1.string("paired") == "1" else {
             throw GameStreamError.pairing(info.state.hasSuffix("_SERVER_BUSY")
                 ? "The PC is busy with another session. End it and try again."
