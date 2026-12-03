@@ -169,7 +169,10 @@ struct ConnectionEditor: View {
     }
 
     private func save() {
-        store.upsert(normalized)
+        let saved = normalized
+        // A new quality setting starts fresh instead of from a rate a slow network forced earlier.
+        AdaptiveBitrate.remember(saved.effectiveBitrateKbps, for: saved)
+        store.upsert(saved)
         dismiss()
     }
 }

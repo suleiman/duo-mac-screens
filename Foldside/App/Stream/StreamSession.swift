@@ -46,11 +46,18 @@ final class StreamSession: ObservableObject {
     @Published private(set) var desktopSize: CGSize = .zero
     @Published private(set) var cursor: RemoteCursor = .hidden
     @Published private(set) var poorConnection = false
+    /// Why the last running stream ended (moonlight-common-c error; 0 = cleanly). Set before
+    /// `phase` changes, so phase observers can read it.
+    private(set) var lastTermination: Int32 = 0
+    static var videoStalled: Int32 { ML_ERROR_NO_VIDEO_FRAME }
 
     /// Invoked on the main thread (coalesced) whenever a new frame is decoded.
     var onFrame: (() -> Void)?
 
     let connection: Connection
+    /// Bitrate for the next connect. Starts from what worked last time and is lowered by
+    /// `SessionController` when the network can't keep up (see `AdaptiveBitrate`).
+    var bitrateKbps: Int
     private weak var store: ConnectionStore?
     private var task: Task<Void, Never>?
     private var streamID: UInt64 = 0
@@ -59,6 +66,7 @@ final class StreamSession: ObservableObject {
     init(connection: Connection, store: ConnectionStore) {
         self.connection = connection
         self.store = store
+        bitrateKbps = AdaptiveBitrate.start(for: connection)
     }
 
     // MARK: Lifecycle
@@ -67,6 +75,7 @@ final class StreamSession: ObservableObject {
         guard !phase.isActive else { return }
         phase = .connecting
         poorConnection = false
+        lastTermination = 0
         streamID = MoonlightEngine.shared.nextID()
         let id = streamID
         task = Task { [weak self] in await self?.run(id) }
@@ -145,11 +154,11 @@ final class StreamSession: ObservableObject {
             let rtspURL = try await client.launch(request, resume: resume)
             guard streamID == id, !Task.isCancelled else { return }
 
-            status("Starting the video stream…")
+            status("Starting the video stream at \(AdaptiveBitrate.label(bitrateKbps))…")
             let params = MoonlightEngine.Params(
                 address: ep.host, appVersion: info.appVersion, gfeVersion: info.gfeVersion, rtspURL: rtspURL,
                 codecModeSupport: info.codecModeSupport, width: mode.width, height: mode.height, fps: mode.fps,
-                bitrateKbps: connection.effectiveBitrateKbps, allowHEVC: connection.preferHEVC,
+                bitrateKbps: bitrateKbps, allowHEVC: connection.preferHEVC,
                 key: key, iv: iv)
             let result = await MoonlightEngine.shared.start(id: id, params: params, session: self)
             guard streamID == id else { return }
@@ -185,6 +194,7 @@ final class StreamSession: ObservableObject {
         MoonlightEngine.shared.stop(id: id)
         streamID = 0
         releaseAllKeys()
+        lastTermination = error
         switch error {
         case 0:
             phase = .disconnected

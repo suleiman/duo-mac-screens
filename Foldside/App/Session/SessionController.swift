@@ -117,6 +117,62 @@ final class SessionController: ObservableObject {
         session.$phase
             .sink { [weak self] phase in self?.phaseChanged(phase) }
             .store(in: &bag)
+        session.$poorConnection
+            .removeDuplicates()
+            .sink { [weak self] poor in self?.poorConnectionChanged(poor) }
+            .store(in: &bag)
+    }
+
+    // MARK: Slow network
+
+    private var poorTimer: Timer?
+    private var lastPoorAt: Date?
+    private var connectedAt: Date?
+    private var autoSteps = 0
+
+    /// The stream has been struggling: once it has been poor for a few seconds straight,
+    /// reconnect at a lower bitrate before the backlog grows into seconds of delay.
+    private func poorConnectionChanged(_ poor: Bool) {
+        poorTimer?.invalidate()
+        poorTimer = nil
+        guard poor else { return }
+        lastPoorAt = Date()
+        poorTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.session.poorConnection, self.session.phase == .connected else { return }
+                self.stepDown(reconnectNow: true)
+            }
+        }
+    }
+
+    /// Lowers the bitrate for the next connect (and remembers it). Returns false at the floor.
+    @discardableResult
+    private func stepDown(reconnectNow: Bool) -> Bool {
+        let current = session.bitrateKbps
+        let lower = AdaptiveBitrate.lowered(from: current)
+        guard lower < current, autoSteps < 4 else { return false }
+        autoSteps += 1
+        session.bitrateKbps = lower
+        AdaptiveBitrate.remember(lower, for: connection)
+        ml_log_line("Slow network: bitrate \(current) -> \(lower) kbps")
+        showNotice("Slow network. Reconnecting at \(AdaptiveBitrate.label(lower))…")
+        if reconnectNow {
+            session.disconnect()
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(600))
+                self?.reconnect(keepingSteps: true)
+            }
+        }
+        return true
+    }
+
+    /// After a session that ran smoothly for a while, let the next one try a higher bitrate.
+    private func creditSmoothSession() {
+        guard let since = connectedAt else { return }
+        connectedAt = nil
+        let smoothFor = Date().timeIntervalSince(max(since, lastPoorAt ?? since))
+        guard smoothFor > 180, session.bitrateKbps < connection.effectiveBitrateKbps else { return }
+        AdaptiveBitrate.remember(AdaptiveBitrate.raised(from: session.bitrateKbps, for: connection), for: connection)
     }
 
     // MARK: Screen / posture
@@ -194,10 +250,24 @@ final class SessionController: ObservableObject {
         switch phase {
         case .connected:
             store?.markConnected(connection.id)
+            connectedAt = Date()
             desktopView.becomeFirstResponderIfNeeded()
             desktopView.updateCursorLayer()
-        case .disconnected, .failed:
+        case .failed:
             saveThumbnail()
+            poorTimer?.invalidate()
+            // A running stream that died on a struggling network: retry lower, automatically.
+            let wasRunning = connectedAt != nil
+            connectedAt = nil
+            let recentlyPoor = lastPoorAt.map { Date().timeIntervalSince($0) < 20 } ?? false
+            if wasRunning, !userDisconnected,
+               recentlyPoor || session.lastTermination == StreamSession.videoStalled {
+                stepDown(reconnectNow: true)
+            }
+        case .disconnected:
+            saveThumbnail()
+            poorTimer?.invalidate()
+            creditSmoothSession()
         default: break
         }
     }
@@ -219,7 +289,8 @@ final class SessionController: ObservableObject {
         }
     }
 
-    func reconnect() {
+    func reconnect(keepingSteps: Bool = false) {
+        if !keepingSteps { autoSteps = 0 }
         userDisconnected = false
         started = true
         desktopView.resetZoom()

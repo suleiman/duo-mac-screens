@@ -98,6 +98,10 @@ only admits Tailscale addresses (100.64.0.0/10).
   auto-repeat, Del/Home/End/PgUp/PgDn and F1–F12. Typed text is sent as Unicode.
 - **Hardware keyboards** send real keys (translated to Windows virtual-key codes), so
   shortcuts work. ⌘ maps to the Windows key, or to Ctrl if you set it.
+- **Laptop trackpad** (under the keyboard), like a laptop touchpad: one finger moves the pointer,
+  tap clicks, tap-then-slide or hold-then-slide drags. Two fingers scroll, with momentum when
+  flicked; two-finger tap right-clicks; pinch zooms (Ctrl + wheel). Three-finger tap middle-clicks;
+  three-finger swipe up opens Task View, down shows the desktop, sideways switches to the previous app.
 - **Large pointer:** Foldside draws its own pointer over the picture (the PC's pointer shrinks
   with the stream). ⋯ → Pointer size: Off, Large or Extra large.
 - **Bluetooth mouse or trackpad:** hover moves the pointer; buttons and the wheel work.
@@ -110,6 +114,10 @@ only admits Tailscale addresses (100.64.0.0/10).
   If a session is already running, Foldside rejoins it.
 - H.264 or HEVC decoded by VideoToolbox, drawn with Metal straight from the decoder's
   IOSurface-backed frames.
+- **Adapts to slow networks.** If the stream stays poor for 5 seconds, or dies on a struggling
+  network, Foldside reconnects at 60% of the bitrate (down to 3 Mbps) and starts from that rate
+  next time; after a session that runs smoothly for 3 minutes, the next one tries 30% higher,
+  up to the connection's setting. Saving the connection's settings starts fresh.
 - When the app goes to the background the stream stops (the Desktop app keeps running on the
   PC) and resumes when you come back.
 - A **connection log** (Details on any error) shows each step, for diagnosing problems on the phone.
