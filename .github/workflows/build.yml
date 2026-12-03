@@ -97,6 +97,9 @@ jobs:
           IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
         run: |
           bash scripts/sign-ota.sh build/Build/Products/Release-iphoneos/Foldside.app site             "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          # The same signed build for App Shelf on the PC (AppShelf\shelf.py publish), which
+          # serves it over Tailscale for installs away from home.
+          cp site/Foldside.ipa Foldside-signed.ipa
       - uses: actions/upload-pages-artifact@v3
         if: env.HAS_SIGNING == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
@@ -118,6 +121,7 @@ jobs:
           else
             gh release create latest Foldside-unsigned.ipa --title "Foldside (latest build)" --notes "$NOTES" --target "$GITHUB_SHA"
           fi
+          if [ -f Foldside-signed.ipa ]; then gh release upload latest Foldside-signed.ipa --clobber; fi
 
   pages:
     name: Install page (GitHub Pages)
