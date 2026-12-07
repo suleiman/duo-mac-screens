@@ -11,7 +11,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "2.7.0"
-    CURRENT_PROJECT_VERSION: "13"
+    CURRENT_PROJECT_VERSION: "14"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
 
@@ -97,6 +97,9 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UIApplicationSupportsIndirectInputEvents: true
+        # Lets App Shelf launch this app once it's installed (opens foldside://).
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [foldside]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.foldside.app
