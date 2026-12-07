@@ -15,8 +15,8 @@ struct Connection: Identifiable, Codable, Hashable {
     /// 0 = pick from resolution and frame rate.
     var bitrateKbps: Int = 0
     var preferHEVC = true
-    /// Keep sound on the PC's speakers (the phone doesn't play audio yet).
-    var playAudioOnPC = true
+    /// Where the PC's sound plays.
+    var sound: SoundOutput = .phone
     /// The Sunshine application to start or rejoin. "Desktop" mirrors the console session.
     var appName: String = "Desktop"
 
@@ -27,6 +27,10 @@ struct Connection: Identifiable, Codable, Hashable {
     init() {}
 
     var displayName: String { name.isEmpty ? host : name }
+
+    /// Sunshine keeps the PC's speakers on unless sound plays only on the phone.
+    var playAudioOnPC: Bool { sound != .phone }
+    var playAudioOnPhone: Bool { sound != .pc }
 
     var streamMode: (width: Int, height: Int, fps: Int) {
         (max(640, width - width % 2), max(360, height - height % 2), [30, 60, 90, 120].contains(fps) ? fps : 60)
@@ -70,7 +74,7 @@ struct Connection: Identifiable, Codable, Hashable {
 
     // Every field is optional on disk so older libraries (and the RDP-era format) still load.
     private enum CodingKeys: String, CodingKey {
-        case id, name, host, port, width, height, fps, bitrateKbps, preferHEVC, playAudioOnPC, appName
+        case id, name, host, port, width, height, fps, bitrateKbps, preferHEVC, sound, appName
         case defaultInputMode, tint, lastConnected
     }
 
@@ -86,11 +90,23 @@ struct Connection: Identifiable, Codable, Hashable {
         fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? 60
         bitrateKbps = try c.decodeIfPresent(Int.self, forKey: .bitrateKbps) ?? 0
         preferHEVC = try c.decodeIfPresent(Bool.self, forKey: .preferHEVC) ?? true
-        playAudioOnPC = try c.decodeIfPresent(Bool.self, forKey: .playAudioOnPC) ?? true
+        sound = (try? c.decodeIfPresent(SoundOutput.self, forKey: .sound)) ?? .phone
         appName = try c.decodeIfPresent(String.self, forKey: .appName) ?? "Desktop"
         defaultInputMode = (try? c.decodeIfPresent(InputMode.self, forKey: .defaultInputMode)) ?? .touch
         tint = (try? c.decodeIfPresent(Tint.self, forKey: .tint)) ?? .teal
         lastConnected = try c.decodeIfPresent(Date.self, forKey: .lastConnected)
+    }
+}
+
+enum SoundOutput: String, Codable, CaseIterable, Identifiable {
+    case phone, pc, both
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .phone: "This phone"
+        case .pc: "The PC"
+        case .both: "Both"
+        }
     }
 }
 

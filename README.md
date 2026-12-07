@@ -55,6 +55,18 @@ an elevated PowerShell on the PC:
 It runs at logon for your user, listens only on the PC's Tailscale address, and the firewall rule
 only admits Tailscale addresses (100.64.0.0/10).
 
+## Send files from the PC to the phone
+
+The same helper adds **Send to > Foldside (iPhone)** to Explorer's right-click menu. Files you send
+wait in an outbox on the PC; while Foldside is connected it downloads them into the Files app
+(On My iPhone > Foldside) and the PC's copy is deleted. Folders arrive as .zip files.
+
+## Sound
+
+The PC's sound plays on the phone by default, with the PC's speakers muted while you're
+connected. Pick **The PC** or **Both** under Sound when editing a computer. Audio is Opus, decoded
+by iOS itself (no extra libraries), and kept within about 40 ms of the picture.
+
 ## What it does
 
 **Made for folding**
@@ -203,9 +215,8 @@ to the internet.
 
 ## Known limits
 
-- No audio on the phone yet: sound keeps playing on the PC (that's the default; moonlight-common-c
-  receives the audio stream but Foldside doesn't decode Opus yet).
-- No clipboard sync or file transfer (GameStream has neither).
+- Stereo sound only (no surround).
+- No clipboard sync, and files only go from the PC to the phone (through the helper).
 - Ctrl+Alt+Del can't reach Windows' secure desktop through Sunshine.
 - iOS doesn't expose the hinge angle, so Foldside can't tell "open flat" from
   "half-closed". It infers folded or unfolded from the screen size, defaults to the

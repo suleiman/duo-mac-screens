@@ -1,23 +1,35 @@
 """Foldside helper for the Windows PC.
 
-Tells Foldside where the window under a point is, so the app can zoom to just that window.
-The phone sends a point in stream pixels; the helper maps it onto the primary monitor (the
-one Sunshine streams), finds the top-level window there and returns its bounds, again in
-stream pixels. Read-only: it never clicks, types or moves anything.
+1. Window focus: tells Foldside where the window under a point is, so the app can zoom to
+   just that window. The phone sends a point in stream pixels; the helper maps it onto the
+   primary monitor (the one Sunshine streams), finds the top-level window there and returns
+   its bounds, again in stream pixels. It never clicks, types or moves anything.
+2. Sending files to the phone: Explorer's "Send to > Foldside (iPhone)" copies files into an
+   outbox; a connected phone downloads them into its Files app, and the outbox copy is then
+   deleted. Folders are sent as .zip files. Only files in the outbox are ever served.
 
-    pythonw foldside_helper.py --host 100.x.y.z [--port 48500]
+    pythonw foldside_helper.py --host 100.x.y.z [--port 48500]   # serve
+    pythonw foldside_helper.py --send FILE [FILE ...]            # queue files for the phone
 
 Bind it to the PC's Tailscale address so only devices on your tailnet can reach it.
 """
 import argparse
 import ctypes
 import json
+import os
+import re
+import shutil
 import sys
+import tempfile
+import uuid
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = 1
+VERSION = 2
+
+OUTBOX = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "FoldsideHelper", "Outbox")
+FILE_ID = re.compile(r"^[0-9a-f]{32}$")
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
@@ -107,6 +119,59 @@ def window_at(sx, sy, sw, sh):
     }
 
 
+# Outbox layout: OUTBOX/<32 hex id>/<file name>, one file per id.
+
+def queue_files(paths):
+    os.makedirs(OUTBOX, exist_ok=True)
+    for path in paths:
+        path = os.path.abspath(path)
+        item = os.path.join(OUTBOX, uuid.uuid4().hex)
+        os.makedirs(item)
+        # Written as .partial and renamed, so the phone never sees a half-copied file.
+        if os.path.isdir(path):
+            base = os.path.basename(path.rstrip("\\/")) or "Folder"
+            dest = os.path.join(item, base + ".zip")
+            with tempfile.TemporaryDirectory() as tmp:
+                made = shutil.make_archive(os.path.join(tmp, base), "zip", path)
+                shutil.move(made, dest + ".partial")
+        elif os.path.isfile(path):
+            dest = os.path.join(item, os.path.basename(path))
+            shutil.copy2(path, dest + ".partial")
+        else:
+            os.rmdir(item)
+            continue
+        os.replace(dest + ".partial", dest)
+
+
+def outbox_entry(file_id):
+    if not FILE_ID.match(file_id):
+        return None
+    item = os.path.join(OUTBOX, file_id)
+    try:
+        names = [n for n in os.listdir(item) if not n.endswith(".partial")]
+    except OSError:
+        return None
+    if len(names) != 1:
+        return None
+    return os.path.join(item, names[0])
+
+
+def outbox_list():
+    try:
+        ids = os.listdir(OUTBOX)
+    except OSError:
+        return []
+    files = []
+    for file_id in ids:
+        path = outbox_entry(file_id)
+        if path:
+            st = os.stat(path)
+            files.append({"id": file_id, "name": os.path.basename(path), "size": st.st_size,
+                          "queued": os.path.getmtime(os.path.dirname(path))})
+    files.sort(key=lambda f: f["queued"])
+    return files
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "FoldsideHelper/%d" % VERSION
 
@@ -116,6 +181,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/health":
                 self.reply(200, {"ok": True, "version": VERSION})
+            elif url.path == "/files":
+                self.reply(200, {"files": outbox_list()})
+            elif url.path.startswith("/files/"):
+                path = outbox_entry(url.path[len("/files/"):])
+                if not path:
+                    self.reply(404, {"error": "not found"})
+                    return
+                self.send_file(path)
             elif url.path == "/window-at":
                 sx, sy = float(q["sx"]), float(q["sy"])
                 sw, sh = float(q["sw"]), float(q["sh"])
@@ -126,6 +199,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(404, {"error": "not found"})
         except (KeyError, ValueError) as e:
             self.reply(400, {"error": str(e)})
+
+    def do_DELETE(self):
+        url = urlparse(self.path)
+        file_id = url.path[len("/files/"):] if url.path.startswith("/files/") else ""
+        if not outbox_entry(file_id):
+            self.reply(404, {"error": "not found"})
+            return
+        shutil.rmtree(os.path.join(OUTBOX, file_id), ignore_errors=True)
+        self.reply(200, {"ok": True})
+
+    def send_file(self, path):
+        size = os.path.getsize(path)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with open(path, "rb") as f:
+            shutil.copyfileobj(f, self.wfile, 1 << 20)
 
     def reply(self, code, obj):
         body = json.dumps(obj).encode()
@@ -142,9 +234,15 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--host", required=True, help="address to listen on (the PC's Tailscale IP)")
+    ap.add_argument("--host", help="address to listen on (the PC's Tailscale IP)")
     ap.add_argument("--port", type=int, default=48500)
+    ap.add_argument("--send", nargs="+", metavar="FILE", help="queue files for the phone and exit")
     a = ap.parse_args()
+    if a.send:
+        queue_files(a.send)
+        return 0
+    if not a.host:
+        ap.error("--host is required unless --send is given")
     ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()
 
 

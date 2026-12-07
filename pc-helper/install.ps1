@@ -1,6 +1,7 @@
 # Installs the Foldside helper on this PC: copies it to %LOCALAPPDATA%\FoldsideHelper,
 # registers a logon task for the current user (it must run in your desktop session to see your
-# windows) and starts it, listening on this PC's Tailscale address.
+# windows) and starts it, listening on this PC's Tailscale address. Also adds
+# "Send to > Foldside (iPhone)" to Explorer's right-click menu.
 #
 # Run in an elevated PowerShell for the firewall rule, which only admits Tailscale addresses
 # (100.64.0.0/10). Without elevation everything else is still set up.
@@ -28,9 +29,17 @@ $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
 Register-ScheduledTask -TaskName "Foldside Helper" -Action $action -Trigger $trigger -Settings $settings `
-    -Description "Tells Foldside where windows are, for tap-to-focus. Tailscale only." -Force | Out-Null
+    -Description "Tells Foldside where windows are and hands it files sent with Send to. Tailscale only." -Force | Out-Null
 Stop-ScheduledTask -TaskName "Foldside Helper" -ErrorAction SilentlyContinue
 Start-ScheduledTask -TaskName "Foldside Helper"
+
+# Explorer: right-click a file or folder > Send to > Foldside (iPhone).
+$sendTo = [Environment]::GetFolderPath("SendTo")
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $sendTo "Foldside (iPhone).lnk"))
+$link.TargetPath = $pythonw
+$link.Arguments = "`"$script`" --send"
+$link.Description = "Send to Foldside on your iPhone (arrives in its Files app)"
+$link.Save()
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)

@@ -1,7 +1,8 @@
 // MLStream.h — Swift-facing C glue around moonlight-common-c.
 //
 // moonlight-common-c owns the RTSP/control/video/input streams; this layer adds
-// the VideoToolbox decoder (H.264/HEVC → BGRA CVPixelBuffers for Metal), a log
+// the VideoToolbox decoder (H.264/HEVC → BGRA CVPixelBuffers for Metal), audio playback
+// (Opus decoded by Core Audio, played through a RemoteIO unit), a log
 // ring the app can show, and C callbacks with a userdata pointer.
 //
 // Threading:
@@ -49,6 +50,7 @@ typedef struct {
 	int width, height, fps;
 	int bitrate_kbps;
 	bool allow_hevc;
+	bool play_audio;              // decode the PC's sound and play it on this phone
 	uint8_t remote_input_key[16];
 	uint8_t remote_input_iv[16];
 } MLStreamParams;

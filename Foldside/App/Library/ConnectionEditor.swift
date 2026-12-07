@@ -97,11 +97,13 @@ struct ConnectionEditor: View {
                 }
 
                 Section {
-                    Toggle("Keep sound on the PC", isOn: $c.playAudioOnPC)
+                    Picker("Play sound on", selection: $c.sound) {
+                        ForEach(SoundOutput.allCases) { Text($0.label).tag($0) }
+                    }
                 } header: {
                     Text("Sound")
                 } footer: {
-                    Text("Foldside doesn't play the PC's audio yet, so sound stays on the PC's speakers by default.")
+                    Text("“This phone” mutes the PC's speakers while you're connected. Changes apply the next time you connect.")
                 }
 
                 Section("Touch") {

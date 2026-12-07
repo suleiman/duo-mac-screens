@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import CoreVideo
 import UIKit
@@ -70,6 +71,19 @@ final class StreamSession: ObservableObject {
     }
 
     // MARK: Lifecycle
+
+    /// The PC's sound plays through the speaker even with the ring/silent switch on, alongside
+    /// other apps' audio, with a short output buffer to keep it in step with the picture.
+    private static func activateAudioSession() {
+        let audio = AVAudioSession.sharedInstance()
+        do {
+            try audio.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try? audio.setPreferredIOBufferDuration(0.01)
+            try audio.setActive(true)
+        } catch {
+            ml_log_line("Audio: couldn't start the audio session: \(error.localizedDescription)")
+        }
+    }
 
     func connect() {
         guard !phase.isActive else { return }
@@ -160,7 +174,8 @@ final class StreamSession: ObservableObject {
                 address: ep.host, appVersion: info.appVersion, gfeVersion: info.gfeVersion, rtspURL: rtspURL,
                 codecModeSupport: info.codecModeSupport, width: mode.width, height: mode.height, fps: mode.fps,
                 bitrateKbps: bitrateKbps, allowHEVC: connection.preferHEVC,
-                key: key, iv: iv)
+                playAudio: connection.playAudioOnPhone, key: key, iv: iv)
+            if connection.playAudioOnPhone { Self.activateAudioSession() }
             let result = await MoonlightEngine.shared.start(id: id, params: params, session: self)
             guard streamID == id else { return }
             switch result {
@@ -339,6 +354,7 @@ final class MoonlightEngine: @unchecked Sendable {
         var fps: Int
         var bitrateKbps: Int
         var allowHEVC: Bool
+        var playAudio: Bool
         var key: Data
         var iv: Data
     }
@@ -386,6 +402,7 @@ final class MoonlightEngine: @unchecked Sendable {
                 p.fps = Int32(params.fps)
                 p.bitrate_kbps = Int32(params.bitrateKbps)
                 p.allow_hevc = params.allowHEVC
+                p.play_audio = params.playAudio
                 withUnsafeMutableBytes(of: &p.remote_input_key) { dst in
                     params.key.withUnsafeBytes { dst.copyMemory(from: UnsafeRawBufferPointer(rebasing: $0.prefix(16))) }
                 }

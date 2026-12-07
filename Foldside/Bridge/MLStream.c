@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <stdatomic.h>
+
+#include <AudioToolbox/AudioToolbox.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMedia/CoreMedia.h>
 #include <VideoToolbox/VideoToolbox.h>
@@ -396,6 +399,217 @@ static void cl_status(int status) {
 }
 
 // ---------------------------------------------------------------------------------------
+// Audio: Opus packets → 16-bit PCM (Core Audio's Opus decoder) → a lock-free ring → RemoteIO.
+// The decoder runs on moonlight-common-c's audio thread; the ring is read on the render thread.
+
+#define AUDIO_RATE 48000
+#define AUDIO_CH 2
+#define RING_FRAMES (AUDIO_RATE / 2)        // 500 ms of room
+#define PRIME_FRAMES (AUDIO_RATE * 30 / 1000) // start (and restart after a gap) with 30 ms buffered
+#define TARGET_FRAMES (AUDIO_RATE * 40 / 1000)
+#define MAX_LAG_FRAMES (AUDIO_RATE * 120 / 1000) // beyond this, skip ahead to stay in sync with video
+#define MAX_PACKET_FRAMES 2880                    // 60 ms, the longest Opus frame
+
+static int16_t g_ring[RING_FRAMES * AUDIO_CH];
+static _Atomic size_t g_ring_w; // frames written (producer only)
+static _Atomic size_t g_ring_r; // frames read (render thread only)
+static bool g_primed;           // render thread only
+static AudioConverterRef g_aconv = NULL;
+static AudioUnit g_aunit = NULL;
+static int g_audio_spf = 240;
+static bool g_audio_ok = false;
+static bool g_audio_warned = false;
+
+static const OSStatus kOpusFeedDone = 'fdon';
+
+typedef struct {
+	const void* data;
+	UInt32 len;
+	bool used;
+	AudioStreamPacketDescription desc;
+} opus_packet;
+
+static OSStatus opus_feed(AudioConverterRef conv, UInt32* io_packets, AudioBufferList* io_data,
+                          AudioStreamPacketDescription** out_desc, void* user) {
+	opus_packet* p = user;
+	if (p->used) {
+		*io_packets = 0;
+		return kOpusFeedDone;
+	}
+	p->used = true;
+	io_data->mNumberBuffers = 1;
+	io_data->mBuffers[0].mData = (void*)p->data;
+	io_data->mBuffers[0].mDataByteSize = p->len;
+	io_data->mBuffers[0].mNumberChannels = AUDIO_CH;
+	*io_packets = 1;
+	if (out_desc) {
+		p->desc.mStartOffset = 0;
+		p->desc.mVariableFramesInPacket = 0;
+		p->desc.mDataByteSize = p->len;
+		*out_desc = &p->desc;
+	}
+	return noErr;
+}
+
+static void ring_write(const int16_t* pcm, size_t frames) {
+	size_t w = atomic_load_explicit(&g_ring_w, memory_order_relaxed);
+	size_t r = atomic_load_explicit(&g_ring_r, memory_order_acquire);
+	if (w - r + frames > RING_FRAMES) return; // playback stalled; drop rather than overwrite
+	size_t at = w % RING_FRAMES;
+	size_t first = frames < RING_FRAMES - at ? frames : RING_FRAMES - at;
+	if (pcm) {
+		memcpy(&g_ring[at * AUDIO_CH], pcm, first * AUDIO_CH * sizeof(int16_t));
+		memcpy(g_ring, pcm + first * AUDIO_CH, (frames - first) * AUDIO_CH * sizeof(int16_t));
+	} else {
+		memset(&g_ring[at * AUDIO_CH], 0, first * AUDIO_CH * sizeof(int16_t));
+		memset(g_ring, 0, (frames - first) * AUDIO_CH * sizeof(int16_t));
+	}
+	atomic_store_explicit(&g_ring_w, w + frames, memory_order_release);
+}
+
+static OSStatus audio_render(void* ref, AudioUnitRenderActionFlags* flags, const AudioTimeStamp* ts, UInt32 bus,
+                             UInt32 nframes, AudioBufferList* io) {
+	int16_t* out = io->mBuffers[0].mData;
+	size_t r = atomic_load_explicit(&g_ring_r, memory_order_relaxed);
+	size_t w = atomic_load_explicit(&g_ring_w, memory_order_acquire);
+	size_t avail = w - r;
+	if (!g_primed) {
+		if (avail < PRIME_FRAMES) {
+			memset(out, 0, nframes * AUDIO_CH * sizeof(int16_t));
+			*flags |= kAudioUnitRenderAction_OutputIsSilence;
+			return noErr;
+		}
+		g_primed = true;
+	}
+	if (avail > MAX_LAG_FRAMES) {
+		r = w - TARGET_FRAMES;
+		avail = TARGET_FRAMES;
+	}
+	size_t n = avail < nframes ? avail : nframes;
+	size_t at = r % RING_FRAMES;
+	size_t first = n < RING_FRAMES - at ? n : RING_FRAMES - at;
+	memcpy(out, &g_ring[at * AUDIO_CH], first * AUDIO_CH * sizeof(int16_t));
+	memcpy(out + first * AUDIO_CH, g_ring, (n - first) * AUDIO_CH * sizeof(int16_t));
+	if (n < nframes) {
+		memset(out + n * AUDIO_CH, 0, (nframes - n) * AUDIO_CH * sizeof(int16_t));
+		g_primed = false; // ran dry: buffer a little again before resuming
+	}
+	atomic_store_explicit(&g_ring_r, r + n, memory_order_release);
+	return noErr;
+}
+
+static void audio_teardown(void) {
+	if (g_aunit) {
+		AudioOutputUnitStop(g_aunit);
+		AudioUnitUninitialize(g_aunit);
+		AudioComponentInstanceDispose(g_aunit);
+		g_aunit = NULL;
+	}
+	if (g_aconv) {
+		AudioConverterDispose(g_aconv);
+		g_aconv = NULL;
+	}
+	g_audio_ok = false;
+}
+
+// Never fails the stream: without working audio the picture still matters more.
+static int ar_init(int audio_configuration, const POPUS_MULTISTREAM_CONFIGURATION cfg, void* context, int flags) {
+	g_audio_ok = false;
+	g_audio_warned = false;
+	g_primed = false;
+	atomic_store(&g_ring_w, 0);
+	atomic_store(&g_ring_r, 0);
+	if (cfg->channelCount != AUDIO_CH || cfg->streams != 1 || cfg->sampleRate != AUDIO_RATE) {
+		ml_logf("Audio: unsupported layout (%d ch, %d streams, %d Hz); no sound on this phone\n", cfg->channelCount,
+		        cfg->streams, cfg->sampleRate);
+		return 0;
+	}
+	g_audio_spf = cfg->samplesPerFrame > 0 ? cfg->samplesPerFrame : 240;
+
+	AudioStreamBasicDescription opus = {0};
+	opus.mSampleRate = AUDIO_RATE;
+	opus.mFormatID = kAudioFormatOpus;
+	opus.mChannelsPerFrame = AUDIO_CH;
+	opus.mFramesPerPacket = (UInt32)g_audio_spf;
+
+	AudioStreamBasicDescription pcm = {0};
+	pcm.mSampleRate = AUDIO_RATE;
+	pcm.mFormatID = kAudioFormatLinearPCM;
+	pcm.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+	pcm.mChannelsPerFrame = AUDIO_CH;
+	pcm.mBitsPerChannel = 16;
+	pcm.mBytesPerFrame = AUDIO_CH * sizeof(int16_t);
+	pcm.mFramesPerPacket = 1;
+	pcm.mBytesPerPacket = pcm.mBytesPerFrame;
+
+	OSStatus st = AudioConverterNew(&opus, &pcm, &g_aconv);
+	if (st != noErr) {
+		ml_logf("Audio: Opus decoder unavailable (%d); no sound on this phone\n", (int)st);
+		g_aconv = NULL;
+		return 0;
+	}
+
+	AudioComponentDescription d = {kAudioUnitType_Output, kAudioUnitSubType_RemoteIO, kAudioUnitManufacturer_Apple, 0, 0};
+	AudioComponent comp = AudioComponentFindNext(NULL, &d);
+	st = comp ? AudioComponentInstanceNew(comp, &g_aunit) : -1;
+	if (st == noErr)
+		st = AudioUnitSetProperty(g_aunit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &pcm, sizeof(pcm));
+	if (st == noErr) {
+		AURenderCallbackStruct cb = {audio_render, NULL};
+		st = AudioUnitSetProperty(g_aunit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof(cb));
+	}
+	if (st == noErr) st = AudioUnitInitialize(g_aunit);
+	if (st != noErr) {
+		ml_logf("Audio: output unit failed (%d); no sound on this phone\n", (int)st);
+		if (g_aunit) {
+			AudioComponentInstanceDispose(g_aunit);
+			g_aunit = NULL;
+		}
+		audio_teardown();
+		return 0;
+	}
+	g_audio_ok = true;
+	ml_logf("Audio: playing on this phone (Opus %d Hz, %d ch, %d samples per packet)\n", cfg->sampleRate,
+	        cfg->channelCount, g_audio_spf);
+	return 0;
+}
+
+static void ar_start(void) {
+	if (!g_audio_ok) return;
+	OSStatus st = AudioOutputUnitStart(g_aunit);
+	if (st != noErr) ml_logf("Audio: output unit didn't start (%d)\n", (int)st);
+}
+
+static void ar_stop(void) {
+	if (g_aunit) AudioOutputUnitStop(g_aunit);
+}
+
+static void ar_cleanup(void) { audio_teardown(); }
+
+static void ar_decode(char* data, int length) {
+	if (!g_audio_ok) return;
+	if (!data || length <= 0) {
+		// A lost packet: keep time with a packet of silence.
+		ring_write(NULL, (size_t)g_audio_spf);
+		return;
+	}
+	int16_t pcm[MAX_PACKET_FRAMES * AUDIO_CH];
+	opus_packet p = {data, (UInt32)length, false, {0}};
+	AudioBufferList out;
+	out.mNumberBuffers = 1;
+	out.mBuffers[0].mNumberChannels = AUDIO_CH;
+	out.mBuffers[0].mDataByteSize = sizeof(pcm);
+	out.mBuffers[0].mData = pcm;
+	UInt32 frames = MAX_PACKET_FRAMES;
+	OSStatus st = AudioConverterFillComplexBuffer(g_aconv, opus_feed, &p, &frames, &out, NULL);
+	if (st != noErr && st != kOpusFeedDone && !g_audio_warned) {
+		g_audio_warned = true;
+		ml_logf("Audio: decode error %d\n", (int)st);
+	}
+	if (frames > 0) ring_write(pcm, frames);
+}
+
+// ---------------------------------------------------------------------------------------
 
 int ml_stream_start(const MLStreamParams* p, MLCallbacks callbacks) {
 	g_cb = callbacks;
@@ -444,11 +658,20 @@ int ml_stream_start(const MLStreamParams* p, MLCallbacks callbacks) {
 	dr.submitDecodeUnit = dr_submit;
 	dr.capabilities = 0;
 
-	ml_logf("Connecting to %s (app version %s, codecs 0x%x, %dx%d@%d, %d kbps)\n", p->address,
+	AUDIO_RENDERER_CALLBACKS ar;
+	LiInitializeAudioCallbacks(&ar);
+	ar.init = ar_init;
+	ar.start = ar_start;
+	ar.stop = ar_stop;
+	ar.cleanup = ar_cleanup;
+	ar.decodeAndPlaySample = ar_decode;
+	ar.capabilities = CAPABILITY_SUPPORTS_ARBITRARY_AUDIO_DURATION;
+
+	ml_logf("Connecting to %s (app version %s, codecs 0x%x, %dx%d@%d, %d kbps, sound on %s)\n", p->address,
 	        p->app_version ? p->app_version : "?", p->server_codec_mode_support, p->width, p->height, p->fps,
-	        p->bitrate_kbps);
-	// Audio uses moonlight-common-c's built-in no-op renderer; sound keeps playing on the PC.
-	return LiStartConnection(&si, &sc, &cl, &dr, NULL, NULL, 0, NULL, 0);
+	        p->bitrate_kbps, p->play_audio ? "phone" : "PC");
+	// Without audio callbacks moonlight-common-c uses its no-op renderer and the phone stays silent.
+	return LiStartConnection(&si, &sc, &cl, &dr, p->play_audio ? &ar : NULL, NULL, 0, NULL, 0);
 }
 
 void ml_stream_stop(void) { LiStopConnection(); }

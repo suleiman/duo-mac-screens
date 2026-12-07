@@ -251,11 +251,13 @@ final class SessionController: ObservableObject {
         case .connected:
             store?.markConnected(connection.id)
             connectedAt = Date()
+            startInbox()
             desktopView.becomeFirstResponderIfNeeded()
             desktopView.updateCursorLayer()
         case .failed:
             saveThumbnail()
             poorTimer?.invalidate()
+            stopInbox()
             // A running stream that died on a struggling network: retry lower, automatically.
             let wasRunning = connectedAt != nil
             connectedAt = nil
@@ -267,6 +269,7 @@ final class SessionController: ObservableObject {
         case .disconnected:
             saveThumbnail()
             poorTimer?.invalidate()
+            stopInbox()
             creditSmoothSession()
         default: break
         }
@@ -326,6 +329,50 @@ final class SessionController: ObservableObject {
     }
 
     func resetZoom() { desktopView.resetZoom() }
+
+    // MARK: Files from the PC
+
+    private var inboxPoll: Timer?
+    private var inboxBusy = false
+    private var inboxQuietUntil = Date.distantPast
+
+    /// While connected, picks up files sent with Explorer's "Send to > Foldside (iPhone)".
+    private func startInbox() {
+        inboxPoll?.invalidate()
+        inboxPoll = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkInbox() }
+        }
+        checkInbox()
+    }
+
+    private func stopInbox() {
+        inboxPoll?.invalidate()
+        inboxPoll = nil
+    }
+
+    private func checkInbox() {
+        guard !inboxBusy, session.phase == .connected, Date() >= inboxQuietUntil else { return }
+        inboxBusy = true
+        let host = connection.endpoint.host
+        Task { [weak self] in
+            // No helper on the PC (or an older one) is normal: just look again later.
+            let items = (try? await FileInbox.pending(host: host)) ?? []
+            for item in items {
+                self?.showNotice("Receiving “\(item.name)” from the PC…")
+                do {
+                    let saved = try await FileInbox.receive(item, host: host)
+                    ml_log_line("Files: received \(saved.lastPathComponent) (\(item.size) bytes)")
+                    self?.showNotice("Received “\(saved.lastPathComponent)”. It's in the Files app: On My iPhone › Foldside.")
+                } catch {
+                    ml_log_line("Files: receiving \(item.name) failed: \(error.localizedDescription)")
+                    self?.showNotice("Couldn't receive “\(item.name)”. Foldside will try again shortly.")
+                    self?.inboxQuietUntil = Date().addingTimeInterval(30)
+                    break
+                }
+            }
+            self?.inboxBusy = false
+        }
+    }
 
     // MARK: Window focus
 

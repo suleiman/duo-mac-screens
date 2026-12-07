@@ -111,6 +111,7 @@ struct ControlDock: View {
                         Button { controller.sendTaskManager() } label: { Label("Task Manager", systemImage: "chart.bar.doc.horizontal") }
                         Button { controller.sendCombo([Scancode.lwin], 0x20) } label: { Label("Show desktop (Win+D)", systemImage: "menubar.dock.rectangle") }
                         Button { controller.sendCombo([Scancode.lalt], Scancode.tab) } label: { Label("Switch window (Alt+Tab)", systemImage: "rectangle.on.rectangle") }
+                        Button { controller.sendCombo([Scancode.lwin], Scancode.space) } label: { Label("Switch language (Win+Space)", systemImage: "globe") }
                         Button { controller.sendCombo([Scancode.lwin, Scancode.lshift], 0x1F) } label: { Label("Snip (Win+Shift+S)", systemImage: "scissors") }
                     }
                     Section("View") {
