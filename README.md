@@ -102,8 +102,9 @@ card for **Copy connect link** to grab the link and drop it onto the Home Screen
   shows the back of the laptop's lid with a glowing emblem, the computer's name and the
   connection state. Foldside tells the two screens apart by their panel sizes.
 - **Full-screen on both Duo screens.** iPhone Duo runs iOS 27; iOS letterboxes apps built
-  with an older SDK, so CI records iOS 27.3 as the app's SDK (see `STAMP_SDK_VERSION` in
-  the workflow) until hosted runners ship the iOS 27 SDK.
+  with an older SDK. CI selects an Xcode that ships the iOS 27 SDK and builds against it, so the
+  app fills both panels natively. On an older runner that hasn't got that SDK yet, the build
+  falls back to stamping iOS 27.3 into the binary (see `STAMP_SDK_VERSION` in the workflow).
 - **Refits on fold/unfold.** The stream keeps its size (Sunshine scales the PC's screen to
   it; the PC's own resolution never changes), and Foldside refits it to the cover or inner
   screen. Pinch to zoom up to 6×.

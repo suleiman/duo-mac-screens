@@ -8,8 +8,9 @@ on:
 env:
   OPENSSL_VERSION: "3.6.5"
   # iPhone Duo runs iOS 27, and iOS shows apps built against an older SDK in a letterboxed
-  # phone-sized window on its screens. Hosted runners top out at the iOS 26.5 SDK, so the
-  # binary's recorded SDK version is raised to this after the build. Empty = leave it alone.
+  # phone-sized window on its screens. The build now selects an Xcode that ships the iOS 27 SDK
+  # and builds against it, so this is only a fallback: if a runner's newest Xcode still predates
+  # that SDK, the binary's recorded SDK version is raised to this after the build. Empty = off.
   STAMP_SDK_VERSION: "27.3"
 
 jobs:
@@ -33,7 +34,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)" && xcodebuild -version && xcodebuild -showsdks | grep -i iphoneos
+        # Prefer the newest Xcode that ships the iOS 27 SDK — the iPhone Duo's — so the app is
+        # built against it and gets the Duo UI natively (full-screen on both panels, no letterbox).
+        # Fall back to the newest Xcode installed if none has it yet; the SDK stamp below then
+        # stands in for the missing SDK.
+        run: |
+          pick=""
+          for app in $(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V); do
+            if ls "$app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/" 2>/dev/null \
+                | grep -qiE 'iPhoneOS2[7-9]'; then
+              pick="$app"
+            fi
+          done
+          [ -n "$pick" ] || pick="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)"
+          echo "Using $pick"
+          sudo xcode-select -s "$pick"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos
       - name: Install tools
         run: brew install xcodegen ninja || true
       - uses: actions/cache/restore@v4
@@ -66,17 +83,28 @@ jobs:
           grep -E "warning: .*/Foldside/" xcodebuild.log | sort -u | head -80 || true
           grep -q "BUILD SUCCEEDED" xcodebuild.log
           test -x build/Build/Products/Release-iphoneos/Foldside.app/Foldside
-      - name: Record the newer SDK version in the app binary
+      - name: Record the iOS 27 SDK version if the build used an older one
         if: env.STAMP_SDK_VERSION != ''
         run: |
           BIN=build/Build/Products/Release-iphoneos/Foldside.app/Foldside
           PLIST=build/Build/Products/Release-iphoneos/Foldside.app/Info.plist
-          MINOS=$(xcrun vtool -show-build "$BIN" | awk '/minos/ {print $2; exit}')
-          xcrun vtool -set-build-version ios "$MINOS" "$STAMP_SDK_VERSION" -replace -output "$BIN.stamped" "$BIN"
-          mv "$BIN.stamped" "$BIN"
-          plutil -replace DTPlatformVersion -string "$STAMP_SDK_VERSION" "$PLIST"
-          plutil -replace DTSDKName -string "iphoneos$STAMP_SDK_VERSION" "$PLIST"
-          xcrun vtool -show-build "$BIN"
+          # What SDK the binary was actually built against. When the selected Xcode already ships
+          # the iOS 27 SDK this is >= STAMP_SDK_VERSION, the app is natively optimized for the Duo,
+          # and no stamping is needed — the stamp is only a fallback for older runners.
+          SDK=$(xcrun vtool -show-build "$BIN" | awk '$1=="sdk"{print $2; exit}')
+          if [ -n "$SDK" ] && [ "$SDK" != "n/a" ] \
+              && [ "$(printf '%s\n%s\n' "$SDK" "$STAMP_SDK_VERSION" | sort -V | tail -1)" = "$SDK" ]; then
+            echo "Built against the iOS $SDK SDK (>= $STAMP_SDK_VERSION) — Duo UI is native, no stamp."
+            xcrun vtool -show-build "$BIN"
+          else
+            echo "Built against the iOS ${SDK:-unknown} SDK — stamping it to $STAMP_SDK_VERSION."
+            MINOS=$(xcrun vtool -show-build "$BIN" | awk '$1=="minos"{print $2; exit}')
+            xcrun vtool -set-build-version ios "$MINOS" "$STAMP_SDK_VERSION" -replace -output "$BIN.stamped" "$BIN"
+            mv "$BIN.stamped" "$BIN"
+            plutil -replace DTPlatformVersion -string "$STAMP_SDK_VERSION" "$PLIST"
+            plutil -replace DTSDKName -string "iphoneos$STAMP_SDK_VERSION" "$PLIST"
+            xcrun vtool -show-build "$BIN"
+          fi
       - name: Package unsigned IPA
         run: |
           mkdir -p Payload
