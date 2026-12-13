@@ -57,6 +57,7 @@ final class SessionController: ObservableObject {
     private(set) lazy var keyStrip: KeyStripView = {
         let k = KeyStripView(input: input)
         k.onHideKeyboard = { [weak self] in self?.setKeyboard(visible: false) }
+        k.onPaste = { [weak self] in self?.paste() }
         return k
     }()
 
@@ -104,6 +105,7 @@ final class SessionController: ObservableObject {
         desktopView.onSizeChange = { [weak self] size in self?.desktopAreaChanged(size) }
         desktopView.onClick = { [weak self] p in self?.clicked(at: p) }
         desktopView.onTapOutsideFocus = { [weak self] in self?.desktopView.setFocus(nil) }
+        desktopView.onPaste = { [weak self] in self?.paste() }
 
         session.$desktopSize
             .sink { [weak self] size in
@@ -326,6 +328,35 @@ final class SessionController: ObservableObject {
         for m in modifiers { session.key(m, down: true) }
         session.tap(key)
         for m in modifiers.reversed() { session.key(m, down: false) }
+    }
+
+    private var pasteTask: Task<Void, Never>?
+
+    /// Types whatever text is on the iPhone's clipboard into the PC as Unicode — a one-way
+    /// paste that needs nothing on the PC. An empty or non-text clipboard shows a notice instead.
+    func paste() {
+        guard let text = UIPasteboard.general.string, !text.isEmpty else {
+            showNotice("Nothing to paste — the iPhone's clipboard has no text.")
+            return
+        }
+        // Break the text on character boundaries so a single Unicode event never overruns
+        // Sunshine, and pace the chunks so a long paste doesn't flood the input queue.
+        var chunks: [String] = []
+        var chunk = ""
+        for ch in text {
+            chunk.append(ch)
+            if chunk.utf8.count >= 200 { chunks.append(chunk); chunk = "" }
+        }
+        if !chunk.isEmpty { chunks.append(chunk) }
+
+        pasteTask?.cancel()
+        pasteTask = Task { [weak self] in
+            for (i, piece) in chunks.enumerated() {
+                guard let self, !Task.isCancelled, self.session.phase == .connected else { return }
+                self.session.type(piece)
+                if i < chunks.count - 1 { try? await Task.sleep(for: .milliseconds(20)) }
+            }
+        }
     }
 
     func resetZoom() { desktopView.resetZoom() }

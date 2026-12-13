@@ -106,8 +106,12 @@ by iOS itself (no extra libraries), and kept within about 40 ms of the picture.
 - **Trackpad mode:** slide to move the PC's pointer, with acceleration; hold then slide to drag.
 - Two-finger tap right-clicks. Two-finger drag scrolls (natural direction, high-resolution wheel).
   Three-finger drag pans when zoomed. Three-finger tap toggles the keyboard.
-- **Key strip** above the keyboard: Esc, Tab, sticky Ctrl/Alt/Shift/Win, arrows with
-  auto-repeat, Del/Home/End/PgUp/PgDn and F1–F12. Typed text is sent as Unicode.
+- **Key strip** above the keyboard: Esc, Tab, a Paste key that types the iPhone's clipboard into
+  the PC, sticky Ctrl/Alt/Shift/Win, arrows with auto-repeat, Del/Home/End/PgUp/PgDn and F1–F12.
+  Typed text is sent as Unicode.
+- **Paste from iPhone.** Copy on the phone, then paste the text into the PC a character at a time
+  as Unicode — nothing to install on the PC. It's on the key strip and under ⋯ → Send, and a
+  hardware ⌘V triggers it (unless ⌘ is set to send Ctrl, where ⌘V is a plain Ctrl+V).
 - **Hardware keyboards** send real keys (translated to Windows virtual-key codes), so
   shortcuts work. ⌘ maps to the Windows key, or to Ctrl if you set it.
 - **Laptop trackpad** (under the keyboard), like a laptop touchpad: one finger moves the pointer,
@@ -216,7 +220,9 @@ to the internet.
 ## Known limits
 
 - Stereo sound only (no surround).
-- No clipboard sync, and files only go from the PC to the phone (through the helper).
+- Clipboard sync is one way: you can paste the iPhone's text into the PC (⋯ → Send, the key
+  strip, or a hardware ⌘V), but the PC's clipboard isn't sent back. Files only go from the PC to
+  the phone (through the helper).
 - Ctrl+Alt+Del can't reach Windows' secure desktop through Sunshine.
 - iOS doesn't expose the hinge angle, so Foldside can't tell "open flat" from
   "half-closed". It infers folded or unfolded from the screen size, defaults to the

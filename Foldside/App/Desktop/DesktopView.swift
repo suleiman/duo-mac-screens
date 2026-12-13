@@ -24,6 +24,8 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
     /// Called when the user asks for the keyboard via gesture (3-finger tap).
     var onKeyboardToggleRequest: (() -> Void)?
     var onZoomChanged: ((CGFloat) -> Void)?
+    /// Called by a hardware-keyboard ⌘V (when ⌘ isn't set to send Ctrl) to paste the phone's clipboard.
+    var onPaste: (() -> Void)?
 
     private(set) var zoom: CGFloat = 1
     private(set) var cursorRemote: CGPoint = .zero
@@ -801,7 +803,18 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         var unhandled = Set<UIPress>()
         for press in presses {
-            guard let key = press.key, let sc = scancode(for: key) else { unhandled.insert(press); continue }
+            guard let key = press.key else { unhandled.insert(press); continue }
+            // ⌘V pastes the phone's clipboard into the PC. Skip it when ⌘ is set to send Ctrl
+            // (then ⌘V is a plain Ctrl+V), and shadow Win+V only while a paste handler is wired.
+            if !commandSendsControl, key.keyCode == .keyboardV,
+               key.modifierFlags.contains(.command), let onPaste {
+                // Lift the held ⌘ (sent as the Windows key) so the text isn't typed with Win down.
+                input.hardwareUp(Scancode.lwin)
+                input.hardwareUp(Scancode.rwin)
+                onPaste()
+                continue
+            }
+            guard let sc = scancode(for: key) else { unhandled.insert(press); continue }
             input.hardwareDown(sc)
             startRepeat(for: sc)
         }

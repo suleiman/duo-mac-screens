@@ -113,6 +113,7 @@ struct ControlDock: View {
                         Button { controller.sendCombo([Scancode.lalt], Scancode.tab) } label: { Label("Switch window (Alt+Tab)", systemImage: "rectangle.on.rectangle") }
                         Button { controller.sendCombo([Scancode.lwin], Scancode.space) } label: { Label("Switch language (Win+Space)", systemImage: "globe") }
                         Button { controller.sendCombo([Scancode.lwin, Scancode.lshift], 0x1F) } label: { Label("Snip (Win+Shift+S)", systemImage: "scissors") }
+                        Button { controller.paste() } label: { Label("Paste from iPhone", systemImage: "doc.on.clipboard") }
                     }
                     Section("View") {
                         Picker("Layout", selection: Binding(get: { controller.layout }, set: { controller.setLayout($0) })) {

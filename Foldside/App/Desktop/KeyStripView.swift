@@ -17,6 +17,8 @@ final class KeyStripView: UIInputView {
     private var modifierButtons: [InputController.Modifier: UIButton] = [:]
     private var bag = Set<AnyCancellable>()
     var onHideKeyboard: (() -> Void)?
+    /// Types the phone's clipboard into the PC (wired to `SessionController.paste`).
+    var onPaste: (() -> Void)?
 
     init(input: InputController, showsHideButton: Bool = true) {
         self.input = input
@@ -39,6 +41,8 @@ final class KeyStripView: UIInputView {
 
         var items: [Item] = [
             .key("esc", Scancode.escape), .key("tab", Scancode.tab),
+            .action("doc.on.clipboard", "Paste from iPhone") { [weak self] in self?.onPaste?() },
+            .divider,
             .modifier(.ctrl), .modifier(.alt), .modifier(.shift), .modifier(.win),
             .divider,
             .symbol("arrow.left", Scancode.left, "Left"), .symbol("arrow.up", Scancode.up, "Up"),
