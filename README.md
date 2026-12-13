@@ -145,6 +145,9 @@ card for **Copy connect link** to grab the link and drop it onto the Home Screen
 - When the app goes to the background the stream stops (the Desktop app keeps running on the
   PC) and resumes when you come back.
 - A **connection log** (Details on any error) shows each step, for diagnosing problems on the phone.
+- A **stream stats overlay** (⋯ → View → Stream stats, off by default) shows received/decoded fps,
+  average decode time, round-trip latency, bitrate and dropped frames in a small panel, refreshed
+  about once a second — the numbers to tell whether a stutter is the network, the PC or decoding.
 
 ## Project layout
 

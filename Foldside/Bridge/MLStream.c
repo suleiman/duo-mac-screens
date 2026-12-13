@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <stdatomic.h>
 
@@ -89,6 +90,44 @@ static uint8_t* g_picbuf = NULL;   // concatenated Annex B picture data
 static size_t g_picbuf_cap = 0;
 static uint8_t* g_avcc = NULL;     // length-prefixed copy for VideoToolbox
 static size_t g_avcc_cap = 0;
+
+// ---------------------------------------------------------------------------------------
+// Live stats for the on-screen overlay. Cumulative since the current stream started; the
+// decode path only bumps relaxed atomics so it is never slowed or blocked. The frame time
+// each frame was submitted rides along in the sample buffer's presentation timestamp, so
+// the VideoToolbox callback can measure decode time without sharing more state.
+
+static _Atomic uint64_t g_stat_received = 0;
+static _Atomic uint64_t g_stat_decoded = 0;
+static _Atomic uint64_t g_stat_dropped = 0;
+static _Atomic uint64_t g_stat_decode_us = 0;
+static int g_stat_last_frame = 0;   // decoder thread only
+static _Atomic int g_stat_bitrate_kbps = 0;
+static atomic_bool g_streaming = false;
+
+static uint64_t now_us(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+void ml_stats(MLStreamStats* out) {
+	if (!out) return;
+	out->frames_received = atomic_load_explicit(&g_stat_received, memory_order_relaxed);
+	out->frames_decoded = atomic_load_explicit(&g_stat_decoded, memory_order_relaxed);
+	out->frames_dropped = atomic_load_explicit(&g_stat_dropped, memory_order_relaxed);
+	out->decode_time_us = atomic_load_explicit(&g_stat_decode_us, memory_order_relaxed);
+	out->bitrate_kbps = atomic_load_explicit(&g_stat_bitrate_kbps, memory_order_relaxed);
+	out->rtt_ms = 0;
+	out->rtt_variance_ms = 0;
+	if (atomic_load_explicit(&g_streaming, memory_order_relaxed)) {
+		uint32_t rtt = 0, var = 0;
+		if (LiGetEstimatedRttInfo(&rtt, &var)) {
+			out->rtt_ms = rtt;
+			out->rtt_variance_ms = var;
+		}
+	}
+}
 
 CVPixelBufferRef ml_copy_frame(uint64_t* generation) {
 	pthread_mutex_lock(&g_frame_lock);
@@ -188,7 +227,6 @@ static void vt_output(void* refcon, void* src, OSStatus status, VTDecodeInfoFlag
 	(void)refcon;
 	(void)src;
 	(void)flags;
-	(void)pts;
 	(void)duration;
 	if (status != noErr || image == NULL) {
 		if (status != noErr) ml_logf("VideoToolbox: decode error %d\n", (int)status);
@@ -196,6 +234,12 @@ static void vt_output(void* refcon, void* src, OSStatus status, VTDecodeInfoFlag
 		return;
 	}
 	set_frame((CVPixelBufferRef)image);
+	atomic_fetch_add_explicit(&g_stat_decoded, 1, memory_order_relaxed);
+	// dr_submit stamped the submit time into the PTS (microseconds); measure the round trip.
+	if (CMTIME_IS_NUMERIC(pts)) {
+		uint64_t submit = (uint64_t)pts.value, now = now_us();
+		if (now > submit) atomic_fetch_add_explicit(&g_stat_decode_us, now - submit, memory_order_relaxed);
+	}
 	if (g_cb.on_frame) g_cb.on_frame(g_cb.userdata);
 }
 
@@ -307,6 +351,15 @@ static void dr_cleanup(void) {
 }
 
 static int dr_submit(PDECODE_UNIT du) {
+	// Every decode unit is one received frame; a jump in frame numbers means the network
+	// (or FEC) couldn't recover the ones in between.
+	atomic_fetch_add_explicit(&g_stat_received, 1, memory_order_relaxed);
+	if (g_stat_last_frame != 0 && du->frameNumber > g_stat_last_frame + 1) {
+		atomic_fetch_add_explicit(&g_stat_dropped, (uint64_t)(du->frameNumber - g_stat_last_frame - 1),
+		                          memory_order_relaxed);
+	}
+	g_stat_last_frame = du->frameNumber;
+
 	if (update_format(du) < 0) return DR_NEED_IDR;
 	if (!g_vt || !g_fmt) return DR_NEED_IDR;
 	if (g_need_idr) {
@@ -340,7 +393,13 @@ static int dr_submit(PDECODE_UNIT du) {
 	}
 	CMSampleBufferRef sb = NULL;
 	const size_t sample_sizes[1] = {len};
-	st = CMSampleBufferCreateReady(kCFAllocatorDefault, bb, g_fmt, 1, 0, NULL, 1, sample_sizes, &sb);
+	// Carry the submit time (microseconds) in the PTS so vt_output can measure decode time.
+	CMSampleTimingInfo timing = {
+	    .duration = kCMTimeInvalid,
+	    .presentationTimeStamp = CMTimeMake((int64_t)now_us(), 1000000),
+	    .decodeTimeStamp = kCMTimeInvalid,
+	};
+	st = CMSampleBufferCreateReady(kCFAllocatorDefault, bb, g_fmt, 1, 1, &timing, 1, sample_sizes, &sb);
 	CFRelease(bb);
 	if (st != noErr) return DR_NEED_IDR;
 
@@ -615,6 +674,14 @@ int ml_stream_start(const MLStreamParams* p, MLCallbacks callbacks) {
 	g_cb = callbacks;
 	set_frame(NULL);
 
+	atomic_store_explicit(&g_stat_received, 0, memory_order_relaxed);
+	atomic_store_explicit(&g_stat_decoded, 0, memory_order_relaxed);
+	atomic_store_explicit(&g_stat_dropped, 0, memory_order_relaxed);
+	atomic_store_explicit(&g_stat_decode_us, 0, memory_order_relaxed);
+	g_stat_last_frame = 0;
+	atomic_store_explicit(&g_stat_bitrate_kbps, p->bitrate_kbps, memory_order_relaxed);
+	atomic_store_explicit(&g_streaming, true, memory_order_relaxed);
+
 	SERVER_INFORMATION si;
 	LiInitializeServerInformation(&si);
 	si.address = p->address;
@@ -674,6 +741,9 @@ int ml_stream_start(const MLStreamParams* p, MLCallbacks callbacks) {
 	return LiStartConnection(&si, &sc, &cl, &dr, p->play_audio ? &ar : NULL, NULL, 0, NULL, 0);
 }
 
-void ml_stream_stop(void) { LiStopConnection(); }
+void ml_stream_stop(void) {
+	atomic_store_explicit(&g_streaming, false, memory_order_relaxed);
+	LiStopConnection();
+}
 
 void ml_stream_interrupt(void) { LiInterruptConnection(); }

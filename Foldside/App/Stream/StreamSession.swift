@@ -52,6 +52,24 @@ final class StreamSession: ObservableObject {
     private(set) var lastTermination: Int32 = 0
     static var videoStalled: Int32 { ML_ERROR_NO_VIDEO_FRAME }
 
+    /// Defaults key for the optional on-screen stats overlay (⋯ → View).
+    static let statsOverlayKey = "stream.stats.overlay"
+
+    /// A second's worth of live streaming numbers for the diagnostic overlay. Rates are
+    /// derived from the change between two samples; `nil` until the second sample.
+    struct Stats: Equatable {
+        var receivedFps: Double
+        var decodedFps: Double
+        var decodeMs: Double
+        var rttMs: Int
+        var bitrateMbps: Double
+        var framesDropped: Int
+    }
+
+    @Published private(set) var stats: Stats?
+    private var statsTimer: Timer?
+    private var statsPrev: (raw: MLStreamStats, at: Date)?
+
     /// Invoked on the main thread (coalesced) whenever a new frame is decoded.
     var onFrame: (() -> Void)?
 
@@ -98,6 +116,7 @@ final class StreamSession: ObservableObject {
     func disconnect() {
         task?.cancel()
         task = nil
+        stopStats()
         releaseAllKeys()
         MoonlightEngine.shared.stop(id: streamID)
         streamID = 0
@@ -235,6 +254,47 @@ final class StreamSession: ObservableObject {
     fileprivate func enginePoor(_ id: UInt64, _ poor: Bool) {
         guard id == streamID else { return }
         poorConnection = poor
+    }
+
+    // MARK: Stats overlay
+
+    /// Begins sampling `ml_stats()` about once a second and publishing `stats`. Idempotent.
+    func startStats() {
+        guard statsTimer == nil else { return }
+        statsPrev = nil
+        stats = nil
+        sampleStats() // prime the first difference
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.sampleStats() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        statsTimer = timer
+    }
+
+    func stopStats() {
+        statsTimer?.invalidate()
+        statsTimer = nil
+        statsPrev = nil
+        stats = nil
+    }
+
+    private func sampleStats() {
+        var raw = MLStreamStats()
+        ml_stats(&raw)
+        let now = Date()
+        defer { statsPrev = (raw, now) }
+        guard let prev = statsPrev else { return }
+        let dt = now.timeIntervalSince(prev.at)
+        guard dt > 0 else { return }
+        let decodedDelta = raw.frames_decoded &- prev.raw.frames_decoded
+        let decodeUsDelta = raw.decode_time_us &- prev.raw.decode_time_us
+        stats = Stats(
+            receivedFps: Double(raw.frames_received &- prev.raw.frames_received) / dt,
+            decodedFps: Double(decodedDelta) / dt,
+            decodeMs: decodedDelta > 0 ? Double(decodeUsDelta) / Double(decodedDelta) / 1000 : 0,
+            rttMs: Int(raw.rtt_ms),
+            bitrateMbps: Double(raw.bitrate_kbps) / 1000,
+            framesDropped: Int(raw.frames_dropped))
     }
 
     // MARK: Input (stream pixel coordinates)

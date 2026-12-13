@@ -55,6 +55,19 @@ typedef struct {
 	uint8_t remote_input_iv[16];
 } MLStreamParams;
 
+/// Live counters for the on-screen stats overlay. All totals are cumulative since the
+/// current stream started, so the caller derives rates by comparing two samples a second
+/// apart. Filled by ml_stats(); the decode path only bumps relaxed atomics, never locks.
+typedef struct {
+	uint64_t frames_received;   // decode units handed to the decoder
+	uint64_t frames_decoded;    // frames VideoToolbox produced
+	uint64_t frames_dropped;    // frames lost before the decoder (gaps in frame numbers)
+	uint64_t decode_time_us;    // total time VideoToolbox spent decoding, across all frames
+	uint32_t rtt_ms;            // estimated round-trip time to the PC (0 if unavailable)
+	uint32_t rtt_variance_ms;   // its variance (0 if unavailable)
+	int bitrate_kbps;           // the stream's configured bitrate
+} MLStreamStats;
+
 /// Starts streaming. Returns 0 on success; on failure on_stage_failed has been called.
 int ml_stream_start(const MLStreamParams* params, MLCallbacks callbacks);
 
@@ -66,6 +79,10 @@ void ml_stream_interrupt(void);
 
 /// Latest decoded frame (BGRA, Metal compatible) or NULL. `generation` grows with each frame.
 CVPixelBufferRef ml_copy_frame(uint64_t* generation) CF_RETURNS_RETAINED;
+
+/// Fills `out` with the latest streaming stats (safe to call from any thread while a
+/// stream is up). Reads lock-free counters; RTT comes from moonlight-common-c.
+void ml_stats(MLStreamStats* out);
 
 /// True if this device can decode HEVC in hardware.
 bool ml_hevc_supported(void);

@@ -16,6 +16,7 @@ struct ControlDock: View {
     @AppStorage(KeySounds.enabledKey) private var keySounds = true
     @AppStorage(LaptopKeyboardView.autocorrectKey) private var autocorrect = true
     @AppStorage(DesktopView.pointerSizeKey) private var pointerSize = 26.0
+    @AppStorage(StreamSession.statsOverlayKey) private var streamStats = false
     @GestureState private var drag: CGSize = .zero
 
     private var anchorRaw: Int {
@@ -135,6 +136,7 @@ struct ControlDock: View {
                         Picker("Input", selection: $controller.inputMode) {
                             ForEach(InputMode.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
                         }
+                        Toggle(isOn: $streamStats) { Label("Stream stats", systemImage: "chart.xyaxis.line") }
                         Button { controller.resetZoom() } label: { Label("Fit to screen", systemImage: "arrow.down.right.and.arrow.up.left") }
                     }
                     Section {

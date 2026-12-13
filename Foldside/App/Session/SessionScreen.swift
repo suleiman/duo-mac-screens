@@ -111,8 +111,22 @@ private struct PhaseOverlay: View {
     let onClose: () -> Void
     let onPair: () -> Void
     let onShowLog: () -> Void
+    @AppStorage(StreamSession.statsOverlayKey) private var showStats = false
 
     var body: some View {
+        Group { phaseContent }
+            .onAppear { syncStats() }
+            .onDisappear { session.stopStats() }
+            .onChange(of: session.phase) { _, _ in syncStats() }
+            .onChange(of: showStats) { _, _ in syncStats() }
+    }
+
+    /// Runs the stats timer only while connected and the overlay is switched on.
+    private func syncStats() {
+        if showStats, session.phase == .connected { session.startStats() } else { session.stopStats() }
+    }
+
+    @ViewBuilder private var phaseContent: some View {
         switch session.phase {
         case .idle, .connecting:
             StatusCard {
@@ -129,18 +143,28 @@ private struct PhaseOverlay: View {
                     .buttonStyle(.bordered)
             }
         case .connected:
-            if session.poorConnection {
-                VStack {
-                    Label("Slow connection", systemImage: "wifi.exclamationmark")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .environment(\.colorScheme, .dark)
-                        .padding(.top, 10)
-                    Spacer()
+            ZStack(alignment: .top) {
+                if session.poorConnection {
+                    VStack {
+                        Label("Slow connection", systemImage: "wifi.exclamationmark")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .environment(\.colorScheme, .dark)
+                            .padding(.top, 10)
+                        Spacer()
+                    }
                 }
-                .allowsHitTesting(false)
+                if showStats, let stats = session.stats {
+                    VStack {
+                        StreamStatsOverlay(stats: stats)
+                            .padding(.top, 10).padding(.trailing, 12)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        Spacer()
+                    }
+                }
             }
+            .allowsHitTesting(false)
         case .disconnected:
             StatusCard {
                 Image(systemName: "pc").font(.system(size: 34))
@@ -191,6 +215,35 @@ private struct StatusCard<Content: View>: View {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .environment(\.colorScheme, .dark)
             .padding()
+    }
+}
+
+/// A small monospaced panel of live stream numbers, like Moonlight's overlay. Non-interactive;
+/// refreshed about once a second from `StreamSession.stats`.
+private struct StreamStatsOverlay: View {
+    let stats: StreamSession.Stats
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            row("fps", String(format: "%.0f / %.0f", stats.receivedFps, stats.decodedFps))
+            row("decode", String(format: "%.1f ms", stats.decodeMs))
+            row("latency", stats.rttMs > 0 ? "\(stats.rttMs) ms" : "—")
+            row("bitrate", String(format: "%.1f Mbps", stats.bitrateMbps))
+            row("dropped", "\(stats.framesDropped)")
+        }
+        .font(.system(size: 11, weight: .medium, design: .monospaced))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 10) {
+            Text(label).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Text(value)
+        }
     }
 }
 
