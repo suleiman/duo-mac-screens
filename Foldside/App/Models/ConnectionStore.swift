@@ -6,7 +6,14 @@ import UIKit
 /// pinned Sunshine certificate in the Keychain (device-only, available after first unlock).
 @MainActor
 final class ConnectionStore: ObservableObject {
+    /// One store for the whole app so a deep link or Shortcut (which may create it before the
+    /// window exists) and the UI share the same library and Keychain pairings.
+    static let shared = ConnectionStore()
+
     @Published private(set) var connections: [Connection] = []
+
+    /// A deep link or Shortcut asked to connect to this PC; `LibraryView` opens the session.
+    @Published var pendingConnect: Connection?
 
     private let fileURL: URL
     let supportDirectory: URL
@@ -32,6 +39,43 @@ final class ConnectionStore: ObservableObject {
             default: return $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
             }
         }
+    }
+
+    // MARK: Lookup
+
+    func connection(id: UUID) -> Connection? {
+        connections.first { $0.id == id }
+    }
+
+    /// Matches a saved PC by its host string or its parsed endpoint host (case-insensitive).
+    func connection(matchingHost host: String) -> Connection? {
+        let needle = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return nil }
+        return connections.first {
+            $0.host.lowercased() == needle || $0.endpoint.host.lowercased() == needle
+        }
+    }
+
+    /// Resolves a `foldside://connect?host=…`, `foldside://connect?id=…` or
+    /// `foldside://connect/<id>` deep link to a saved PC.
+    func connection(for url: URL) -> Connection? {
+        guard url.scheme?.lowercased() == "foldside",
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              (comps.host ?? "").lowercased() == "connect" else { return nil }
+
+        // foldside://connect/<id>
+        if let first = comps.path.split(separator: "/").first,
+           let id = UUID(uuidString: String(first)), let c = connection(id: id) { return c }
+
+        let items = comps.queryItems ?? []
+        // foldside://connect?id=<id>
+        if let value = items.first(where: { $0.name == "id" })?.value,
+           let id = UUID(uuidString: value), let c = connection(id: id) { return c }
+        // foldside://connect?host=<host>
+        if let host = items.first(where: { $0.name == "host" })?.value,
+           let c = connection(matchingHost: host) { return c }
+
+        return nil
     }
 
     func upsert(_ connection: Connection) {

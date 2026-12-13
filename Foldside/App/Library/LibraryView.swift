@@ -45,6 +45,15 @@ struct LibraryView: View {
             .fullScreenCover(item: $active) { c in
                 SessionScreen(connection: c, store: store)
             }
+            // A deep link or Shortcut set `pendingConnect`; open its session once the library
+            // is on screen. `.task` catches a request that arrived during a cold launch (before
+            // this view existed); `.onChange` catches one that arrives while it's already open.
+            .task {
+                if active == nil, let c = store.pendingConnect { active = c; store.pendingConnect = nil }
+            }
+            .onChange(of: store.pendingConnect) { _, new in
+                if let c = new { active = c; store.pendingConnect = nil }
+            }
             .confirmationDialog("Delete \(confirmDelete?.displayName ?? "")?", isPresented: Binding(
                 get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }
             ), titleVisibility: .visible) {
@@ -65,6 +74,7 @@ struct LibraryView: View {
                         .contextMenu {
                             Button { isNew = false; editing = c } label: { Label("Edit", systemImage: "pencil") }
                             Button { store.duplicate(c) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+                            Button { UIPasteboard.general.url = c.connectURL } label: { Label("Copy connect link", systemImage: "link") }
                             Button(role: .destructive) { confirmDelete = c } label: { Label("Delete", systemImage: "trash") }
                         }
                         .accessibilityAddTraits(.isButton)

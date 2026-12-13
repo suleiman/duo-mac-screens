@@ -61,6 +61,16 @@ struct Connection: Identifiable, Codable, Hashable {
         return (trimmed, port)
     }
 
+    /// A deep link that opens Foldside and connects to this PC. Resolved by
+    /// `ConnectionStore.connection(for:)`; also what the "Connect to <name>" Shortcut drives.
+    var connectURL: URL {
+        var comps = URLComponents()
+        comps.scheme = "foldside"
+        comps.host = "connect"
+        comps.queryItems = [URLQueryItem(name: "host", value: host)]
+        return comps.url ?? URL(string: "foldside://connect")!
+    }
+
     /// Sunshine's web UI, where the pairing PIN is entered.
     var webUIURL: String {
         let h = endpoint.host

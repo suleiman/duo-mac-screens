@@ -67,6 +67,14 @@ The PC's sound plays on the phone by default, with the PC's speakers muted while
 connected. Pick **The PC** or **Both** under Sound when editing a computer. Audio is Opus, decoded
 by iOS itself (no extra libraries), and kept within about 40 ms of the picture.
 
+## One-tap connect
+
+Open `foldside://connect?host=my-pc.tailnet.ts.net` (or `foldside://connect/<id>`) and Foldside
+launches straight into that saved PC instead of the computer list. Each PC also shows up in
+Shortcuts and Spotlight as a **Connect to <name>** action, so an automation ("when I get home,
+connect to my PC") or a Home Screen shortcut can reconnect in one tap. Long-press a computer's
+card for **Copy connect link** to grab the link and drop it onto the Home Screen through Shortcuts.
+
 ## What it does
 
 **Made for folding**
