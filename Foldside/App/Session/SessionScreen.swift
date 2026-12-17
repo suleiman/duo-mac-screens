@@ -201,6 +201,12 @@ private struct PhaseOverlay: View {
                     Button("Details", action: onShowLog).buttonStyle(.bordered)
                     Button("Try again") { controller.reconnect() }.buttonStyle(.borderedProminent)
                 }
+                if !controller.connection.macAddress.isEmpty {
+                    Button { controller.wake() } label: {
+                        Label("Wake this PC", systemImage: "power")
+                    }
+                    .buttonStyle(.bordered)
+                }
             }
         }
     }

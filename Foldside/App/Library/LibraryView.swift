@@ -10,6 +10,7 @@ struct LibraryView: View {
     @AppStorage("commandSendsControl") private var commandSendsControl = false
     @AppStorage("pointerSpeed") private var pointerSpeed = 1.0
     @State private var showSettings = false
+    @State private var toast: String?
 
     var body: some View {
         NavigationStack {
@@ -20,6 +21,18 @@ struct LibraryView: View {
                     grid
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let toast {
+                    Text(toast)
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.horizontal, 20).padding(.bottom, 24)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: toast)
             .navigationTitle("Computers")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -65,6 +78,22 @@ struct LibraryView: View {
         }
     }
 
+    /// Sends a Wake-on-LAN magic packet to a saved PC so it's awake to connect to. There's no
+    /// acknowledgement, so the toast only confirms it was sent. Name resolution can block, so the
+    /// send runs off the main thread.
+    private func wake(_ c: Connection) {
+        let mac = c.macAddress, host = c.endpoint.host
+        Task.detached { try? WakeOnLAN.wake(mac: mac, host: host) }
+        showToast("Sent a wake signal to \(c.displayName). It may not reach a PC that's away.")
+    }
+
+    private func showToast(_ message: String) {
+        withAnimation { toast = message }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+            withAnimation { if toast == message { toast = nil } }
+        }
+    }
+
     private var grid: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 480), spacing: 16)], spacing: 16) {
@@ -75,6 +104,9 @@ struct LibraryView: View {
                             Button { isNew = false; editing = c } label: { Label("Edit", systemImage: "pencil") }
                             Button { store.duplicate(c) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
                             Button { UIPasteboard.general.url = c.connectURL } label: { Label("Copy connect link", systemImage: "link") }
+                            if !c.macAddress.isEmpty {
+                                Button { wake(c) } label: { Label("Wake this PC", systemImage: "power") }
+                            }
                             Button(role: .destructive) { confirmDelete = c } label: { Label("Delete", systemImage: "trash") }
                         }
                         .accessibilityAddTraits(.isButton)

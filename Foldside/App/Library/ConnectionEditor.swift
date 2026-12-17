@@ -20,7 +20,8 @@ struct ConnectionEditor: View {
         }
         _resolutionChoice = State(initialValue: preset ?? .custom)
         _autoBitrate = State(initialValue: connection.bitrateKbps == 0)
-        _showAdvanced = State(initialValue: connection.appName != "Desktop" || connection.port != 47989)
+        _showAdvanced = State(initialValue: connection.appName != "Desktop" || connection.port != 47989
+                                            || !connection.macAddress.isEmpty)
     }
 
     private var hostIsEmpty: Bool { c.host.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -125,6 +126,12 @@ struct ConnectionEditor: View {
                     Text("“Desktop” mirrors the PC's screen as it is. Sunshine's default port is 47989 (its web UI is on the next port up).")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    TextField("MAC address (optional)", text: $c.macAddress)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                    Text("Lets “Wake this PC” power it on with a Wake-on-LAN packet when it's asleep. Find it on the PC by running getmac. Reliable on the same network; may not reach a PC that's away.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 } header: {
                     Text("Advanced")
                 }
@@ -159,6 +166,7 @@ struct ConnectionEditor: View {
     private var normalized: Connection {
         var out = c
         out.host = c.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        out.macAddress = c.macAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         out.appName = c.appName.trimmingCharacters(in: .whitespaces).isEmpty ? "Desktop" : c.appName
         if resolutionChoice != .custom {
             out.width = Int(resolutionChoice.size.width)

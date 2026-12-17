@@ -23,6 +23,8 @@ struct Connection: Identifiable, Codable, Hashable {
     var defaultInputMode: InputMode = .touch
     var tint: Tint = .teal
     var lastConnected: Date?
+    /// The PC's MAC address (e.g. "AA:BB:CC:DD:EE:FF"), for Wake-on-LAN. Empty = no wake.
+    var macAddress: String = ""
 
     init() {}
 
@@ -85,7 +87,7 @@ struct Connection: Identifiable, Codable, Hashable {
     // Every field is optional on disk so older libraries (and the RDP-era format) still load.
     private enum CodingKeys: String, CodingKey {
         case id, name, host, port, width, height, fps, bitrateKbps, preferHEVC, sound, appName
-        case defaultInputMode, tint, lastConnected
+        case defaultInputMode, tint, lastConnected, macAddress
     }
 
     init(from decoder: Decoder) throws {
@@ -105,6 +107,7 @@ struct Connection: Identifiable, Codable, Hashable {
         defaultInputMode = (try? c.decodeIfPresent(InputMode.self, forKey: .defaultInputMode)) ?? .touch
         tint = (try? c.decodeIfPresent(Tint.self, forKey: .tint)) ?? .teal
         lastConnected = try c.decodeIfPresent(Date.self, forKey: .lastConnected)
+        macAddress = try c.decodeIfPresent(String.self, forKey: .macAddress) ?? ""
     }
 }
 

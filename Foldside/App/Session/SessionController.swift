@@ -362,6 +362,23 @@ final class SessionController: ObservableObject {
 
     func resetZoom() { desktopView.resetZoom() }
 
+    // MARK: Wake-on-LAN
+
+    /// Sends a Wake-on-LAN magic packet to the saved MAC address — a UDP broadcast on the current
+    /// network plus a unicast to the host — to power on a sleeping PC. Reliable on the same LAN as
+    /// the PC; best-effort over Tailscale or the internet, so it may not reach a PC that's away.
+    func wake() {
+        let mac = connection.macAddress
+        guard WakeOnLAN.parseMAC(mac) != nil else {
+            showNotice("Add this PC's MAC address first: Edit ▸ Advanced.")
+            return
+        }
+        let host = connection.endpoint.host
+        ml_log_line("Wake-on-LAN: sending magic packet to \(mac)")
+        Task.detached { try? WakeOnLAN.wake(mac: mac, host: host) }
+        showNotice("Sent a wake signal to \(connection.displayName). This may not reach a PC that's away.")
+    }
+
     // MARK: Screenshot
 
     /// Grabs the current stream frame at full resolution and saves it to the phone's Photos.
