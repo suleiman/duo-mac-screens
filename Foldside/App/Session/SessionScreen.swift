@@ -90,7 +90,7 @@ struct SessionScreen: View {
 
     private var lidStatus: String {
         if controller.reconnecting { return "Reconnecting…" }
-        switch controller.session.phase {
+        return switch controller.session.phase {
         case .connected: "Connected · open to use"
         case .idle, .connecting: "Connecting…"
         case .disconnected: "Disconnected"
