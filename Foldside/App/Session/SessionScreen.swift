@@ -89,6 +89,7 @@ struct SessionScreen: View {
     }
 
     private var lidStatus: String {
+        if controller.reconnecting { return "Reconnecting…" }
         switch controller.session.phase {
         case .connected: "Connected · open to use"
         case .idle, .connecting: "Connecting…"
@@ -107,7 +108,7 @@ struct SessionScreen: View {
 
 private struct PhaseOverlay: View {
     @ObservedObject var session: StreamSession
-    let controller: SessionController
+    @ObservedObject var controller: SessionController
     let onClose: () -> Void
     let onPair: () -> Void
     let onShowLog: () -> Void
@@ -129,19 +130,7 @@ private struct PhaseOverlay: View {
     @ViewBuilder private var phaseContent: some View {
         switch session.phase {
         case .idle, .connecting:
-            StatusCard {
-                ProgressView().controlSize(.large).tint(.white)
-                Text("Connecting to \(controller.connection.displayName)…")
-                    .font(.headline)
-                if !session.statusText.isEmpty {
-                    Text(session.statusText)
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 320)
-                }
-                Button("Cancel", role: .cancel, action: onClose)
-                    .buttonStyle(.bordered)
-            }
+            connectingCard
         case .connected:
             ZStack(alignment: .top) {
                 if session.poorConnection {
@@ -188,26 +177,49 @@ private struct PhaseOverlay: View {
                 }
             }
         case let .failed(message):
-            StatusCard {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 32)).foregroundStyle(.yellow)
-                Text("Couldn't connect").font(.headline)
-                Text(message)
+            if controller.reconnecting {
+                // A drop we're rejoining from: show "Reconnecting…" until the tries run out.
+                connectingCard
+            } else {
+                StatusCard {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 32)).foregroundStyle(.yellow)
+                    Text("Couldn't connect").font(.headline)
+                    Text(message)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 320)
+                    HStack {
+                        Button("Close", action: onClose).buttonStyle(.bordered)
+                        Button("Details", action: onShowLog).buttonStyle(.bordered)
+                        Button("Try again") { controller.reconnect() }.buttonStyle(.borderedProminent)
+                    }
+                    if !controller.connection.macAddress.isEmpty {
+                        Button { controller.wake() } label: {
+                            Label("Wake this PC", systemImage: "power")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The connecting card, reused for an automatic reconnect — only the label changes.
+    private var connectingCard: some View {
+        let reconnecting = controller.reconnecting
+        return StatusCard {
+            ProgressView().controlSize(.large).tint(.white)
+            Text("\(reconnecting ? "Reconnecting to" : "Connecting to") \(controller.connection.displayName)…")
+                .font(.headline)
+            if !session.statusText.isEmpty {
+                Text(session.statusText)
                     .font(.subheadline).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 320)
-                HStack {
-                    Button("Close", action: onClose).buttonStyle(.bordered)
-                    Button("Details", action: onShowLog).buttonStyle(.bordered)
-                    Button("Try again") { controller.reconnect() }.buttonStyle(.borderedProminent)
-                }
-                if !controller.connection.macAddress.isEmpty {
-                    Button { controller.wake() } label: {
-                        Label("Wake this PC", systemImage: "power")
-                    }
-                    .buttonStyle(.bordered)
-                }
             }
+            Button("Cancel", role: .cancel, action: onClose)
+                .buttonStyle(.bordered)
         }
     }
 }

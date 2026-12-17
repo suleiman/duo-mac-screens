@@ -221,11 +221,27 @@ extension Connection.Tint {
 struct SettingsView: View {
     @Binding var commandSendsControl: Bool
     @Binding var pointerSpeed: Double
+    @AppStorage("autoReconnect") private var autoReconnect = true
+    @AppStorage("autoReconnectTimeout") private var autoReconnectTimeout = 60.0
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Toggle("Reconnect after a drop", isOn: $autoReconnect)
+                    if autoReconnect {
+                        Picker("Keep trying for", selection: $autoReconnectTimeout) {
+                            Text("30 seconds").tag(30.0)
+                            Text("1 minute").tag(60.0)
+                            Text("2 minutes").tag(120.0)
+                        }
+                    }
+                } header: {
+                    Text("Connection")
+                } footer: {
+                    Text("If the stream drops unexpectedly, Foldside rejoins the same desktop automatically — a few tries over this long — before showing the error. A pairing problem or a disconnect you ask for is never retried.")
+                }
                 Section {
                     Toggle("⌘ Command sends Ctrl", isOn: $commandSendsControl)
                 } header: {

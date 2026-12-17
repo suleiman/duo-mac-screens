@@ -160,6 +160,11 @@ Nothing is needed on the PC.
   network, Foldside reconnects at 60% of the bitrate (down to 3 Mbps) and starts from that rate
   next time; after a session that runs smoothly for 3 minutes, the next one tries 30% higher,
   up to the connection's setting. Saving the connection's settings starts fresh.
+- **Reconnects after a network drop.** When a connection dies unexpectedly — switching between
+  Wi-Fi and cellular, a Tailscale re-handshake, a brief tunnel blip — Foldside rejoins the same
+  desktop on its own, with a few tries over about a minute behind a "Reconnecting…" overlay,
+  before falling back to the "Couldn't connect" card. A pairing problem or a disconnect you asked
+  for is never retried. Turn it off, or change how long it keeps trying, under Settings.
 - When the app goes to the background the stream stops (the Desktop app keeps running on the
   PC) and resumes when you come back.
 - A **connection log** (Details on any error) shows each step, for diagnosing problems on the phone.

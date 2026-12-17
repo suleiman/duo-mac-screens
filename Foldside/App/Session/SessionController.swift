@@ -254,6 +254,7 @@ final class SessionController: ObservableObject {
         case .connected:
             store?.markConnected(connection.id)
             connectedAt = Date()
+            endAutoReconnect()
             startInbox()
             desktopView.becomeFirstResponderIfNeeded()
             desktopView.updateCursorLayer()
@@ -261,19 +262,33 @@ final class SessionController: ObservableObject {
             saveThumbnail()
             poorTimer?.invalidate()
             stopInbox()
-            // A running stream that died on a struggling network: retry lower, automatically.
             let wasRunning = connectedAt != nil
             connectedAt = nil
+            // Already rejoining after a drop: this attempt failed, so back off and try again
+            // (scheduleReconnect gives up once the Settings timeout passes and shows the card).
+            if reconnecting {
+                scheduleReconnect()
+                break
+            }
+            // A running stream that died on a struggling network: retry lower, automatically.
             let recentlyPoor = lastPoorAt.map { Date().timeIntervalSince($0) < 20 } ?? false
-            if wasRunning, !userDisconnected,
-               recentlyPoor || session.lastTermination == StreamSession.videoStalled {
-                stepDown(reconnectNow: true)
+            if wasRunning, !userDisconnected {
+                if recentlyPoor || session.lastTermination == StreamSession.videoStalled {
+                    stepDown(reconnectNow: true)
+                } else if autoReconnectEnabled {
+                    // Any other unexpected drop: rejoin the same desktop with growing backoff.
+                    scheduleReconnect()
+                }
             }
         case .disconnected:
             saveThumbnail()
             poorTimer?.invalidate()
+            endAutoReconnect()
             stopInbox()
             creditSmoothSession()
+        case .needsPairing:
+            // A pairing problem is never auto-retried; show the pairing card instead.
+            endAutoReconnect()
         default: break
         }
     }
@@ -305,8 +320,63 @@ final class SessionController: ObservableObject {
 
     func disconnect() {
         userDisconnected = true
+        endAutoReconnect()
         saveThumbnail()
         session.disconnect()
+    }
+
+    // MARK: Auto-reconnect after a drop
+
+    /// Rejoin the same desktop automatically after an unexpected drop (on by default; set in
+    /// Settings). A clean drop — not a slow network, not a pairing problem, not a disconnect you
+    /// asked for — gets a few tries with growing backoff, up to `autoReconnectTimeout`, before the
+    /// "Couldn't connect" card appears.
+    private var autoReconnectEnabled: Bool {
+        UserDefaults.standard.object(forKey: "autoReconnect") as? Bool ?? true
+    }
+    private var autoReconnectTimeout: TimeInterval {
+        let saved = UserDefaults.standard.object(forKey: "autoReconnectTimeout") as? Double ?? 60
+        return saved > 0 ? saved : 60
+    }
+
+    /// True while an automatic reconnect sequence is in progress; drives the "Reconnecting…" overlay.
+    @Published private(set) var reconnecting = false
+    private var reconnectAttempt = 0
+    private var reconnectDeadline: Date?
+    private var reconnectTimer: Timer?
+
+    /// Schedules the next automatic reconnect attempt, with a longer backoff each time (1, 2, 4,
+    /// 8, then 15 s), giving up once the next try would fall past the timeout.
+    private func scheduleReconnect() {
+        reconnectTimer?.invalidate()
+        let now = Date()
+        if reconnectDeadline == nil {
+            reconnectDeadline = now.addingTimeInterval(autoReconnectTimeout)
+            reconnectAttempt = 0
+        }
+        reconnectAttempt += 1
+        let delay = min(Double(1 << min(reconnectAttempt - 1, 4)), 15)
+        guard let deadline = reconnectDeadline, now.addingTimeInterval(delay) <= deadline else {
+            endAutoReconnect()
+            return
+        }
+        reconnecting = true
+        ml_log_line("Connection dropped. Reconnecting to \(connection.displayName) (try \(reconnectAttempt))…")
+        reconnectTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.reconnecting, !self.userDisconnected else { return }
+                self.reconnect(keepingSteps: false)
+            }
+        }
+    }
+
+    /// Ends any reconnect sequence (on success, give-up, or a user action) and hides the overlay.
+    private func endAutoReconnect() {
+        reconnectTimer?.invalidate()
+        reconnectTimer = nil
+        reconnectDeadline = nil
+        reconnectAttempt = 0
+        if reconnecting { reconnecting = false }
     }
 
     private func saveThumbnail() {
