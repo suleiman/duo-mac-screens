@@ -61,6 +61,13 @@ The same helper adds **Send to > Foldside (iPhone)** to Explorer's right-click m
 wait in an outbox on the PC; while Foldside is connected it downloads them into the Files app
 (On My iPhone > Foldside) and the PC's copy is deleted. Folders arrive as .zip files.
 
+## Save the PC's screen to Photos
+
+⋯ → **Save screenshot** grabs whatever's on the PC's screen right now, at full resolution, and
+saves it to the phone's Photos — handy for keeping an error dialog or a chart. Foldside asks only
+to *add* to Photos, never to read your library; if you decline, it offers the share sheet instead
+so the picture can still go wherever you want. Nothing is needed on the PC.
+
 ## Sound
 
 The PC's sound plays on the phone by default, with the PC's speakers muted while you're
@@ -234,8 +241,9 @@ to the internet.
 
 - Stereo sound only (no surround).
 - Clipboard sync is one way: you can paste the iPhone's text into the PC (⋯ → Send, the key
-  strip, or a hardware ⌘V), but the PC's clipboard isn't sent back. Files only go from the PC to
-  the phone (through the helper).
+  strip, or a hardware ⌘V), but the PC's clipboard isn't sent back. To bring what's on the PC's
+  screen to the phone, save a screenshot to Photos (⋯ → Save screenshot). Files only go from the
+  PC to the phone (through the helper).
 - Ctrl+Alt+Del can't reach Windows' secure desktop through Sunshine.
 - iOS doesn't expose the hinge angle, so Foldside can't tell "open flat" from
   "half-closed". It infers folded or unfolded from the screen size, defaults to the

@@ -116,6 +116,9 @@ struct ControlDock: View {
                         Button { controller.sendCombo([Scancode.lwin, Scancode.lshift], 0x1F) } label: { Label("Snip (Win+Shift+S)", systemImage: "scissors") }
                         Button { controller.paste() } label: { Label("Paste from iPhone", systemImage: "doc.on.clipboard") }
                     }
+                    Section("Capture") {
+                        Button { controller.saveScreenshot() } label: { Label("Save screenshot", systemImage: "camera") }
+                    }
                     Section("View") {
                         Picker("Layout", selection: Binding(get: { controller.layout }, set: { controller.setLayout($0) })) {
                             ForEach(SessionLayout.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }

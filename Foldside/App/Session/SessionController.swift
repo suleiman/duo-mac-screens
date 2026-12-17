@@ -1,4 +1,5 @@
 import Combine
+import Photos
 import SwiftUI
 import UIKit
 
@@ -360,6 +361,66 @@ final class SessionController: ObservableObject {
     }
 
     func resetZoom() { desktopView.resetZoom() }
+
+    // MARK: Screenshot
+
+    /// Grabs the current stream frame at full resolution and saves it to the phone's Photos.
+    /// Asks only for add-only Photos access (least privilege); if that's declined — or the save
+    /// fails — it falls back to the share sheet so the picture can still leave the app. Either
+    /// way the usual notice confirms what happened.
+    func saveScreenshot() {
+        guard let image = session.snapshot(maxDimension: .greatestFiniteMagnitude) else {
+            showNotice("No picture yet — wait for the PC's screen to appear, then try again.")
+            return
+        }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            Task { @MainActor in
+                guard let self else { return }
+                switch status {
+                case .authorized, .limited: self.writeScreenshotToPhotos(image)
+                default: self.shareScreenshot(image)
+                }
+            }
+        }
+    }
+
+    private func writeScreenshotToPhotos(_ image: UIImage) {
+        PHPhotoLibrary.shared().performChanges({
+            _ = PHAssetChangeRequest.creationRequestForAsset(from: image)
+        }, completionHandler: { [weak self] success, error in
+            Task { @MainActor in
+                guard let self else { return }
+                if success {
+                    self.showNotice("Screenshot saved to Photos.")
+                } else {
+                    ml_log_line("Screenshot: saving to Photos failed: \(error?.localizedDescription ?? "unknown")")
+                    self.shareScreenshot(image)
+                }
+            }
+        })
+    }
+
+    /// Fallback when Photos access is refused (or the save fails): hand the image to the share sheet.
+    private func shareScreenshot(_ image: UIImage) {
+        guard let presenter = topViewController() else {
+            showNotice("Couldn't save the screenshot. Allow Photos access in Settings to keep it.")
+            return
+        }
+        let share = UIActivityViewController(activityItems: [image], applicationActivities: nil)
+        // On iPad the share sheet is a popover and traps without a source anchor.
+        if let popover = share.popoverPresentationController {
+            popover.sourceView = desktopView
+            popover.sourceRect = CGRect(x: desktopView.bounds.midX, y: desktopView.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(share, animated: true)
+    }
+
+    private func topViewController() -> UIViewController? {
+        var top = desktopView.window?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top
+    }
 
     // MARK: Files from the PC
 
