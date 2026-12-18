@@ -1,6 +1,7 @@
-"""Draws Foldside's app icon — the folding duo screens as a white mark with a blue dot — and
-writes the full iOS icon set into the asset catalogue. Shares the family look of the other custom
-apps: the same charcoal gradient, off-white imagery and blue accent dot as InkBoard.
+"""Draws Foldside's app icon — the folding duo screens as a white mark cradling a mini computer
+screen, with a blue dot — and writes the full iOS icon set into the asset catalogue. Shares the
+family look of the other custom apps: the same charcoal gradient, off-white imagery and blue accent
+dot as InkBoard.
 
 Every size iOS asks for is emitted as its own file (not one 1024 for Xcode to downscale), so the
 Home Screen and Spotlight get a real @3x (180 px) icon on the iPhone Duo's 3× screens — a single
@@ -24,6 +25,7 @@ d = ImageDraw.Draw(img)
 for y in range(W):
     t = y / (W - 1)
     d.line([(0, y), (W, y)], fill=tuple(int(TOP[i] + (BOTTOM[i] - TOP[i]) * t) for i in range(3)))
+bg = img.copy()                       # the bare gradient, for cutting negative-space imagery back out
 
 def panel(cx_frac, top_frac, bottom_frac, half_w_frac, tilt):
     """One screen: a rounded rectangle, drawn on its own layer and tilted about its inner-bottom
@@ -39,6 +41,16 @@ def panel(cx_frac, top_frac, bottom_frac, half_w_frac, tilt):
 # Two panels opening from a central hinge at the bottom, like a foldable held up.
 panel(0.395, 0.225, 0.715, 0.140, tilt=6)    # left screen
 panel(0.605, 0.225, 0.715, 0.140, tilt=-6)   # right screen
+
+# A mini computer screen cradled in the interior: a monitor's glass and stand, cut from the
+# off-white so the charcoal shows through (the family's negative-space imagery). The surrounding
+# white reads as the bezel; the neck and base make it unmistakably a desktop screen, not a window.
+screen = Image.new("L", (W, W), 0)
+sd = ImageDraw.Draw(screen)
+sd.rounded_rectangle((0.362 * W, 0.392 * W, 0.638 * W, 0.566 * W), radius=0.024 * W, fill=255)  # glass
+sd.rectangle((0.483 * W, 0.566 * W, 0.517 * W, 0.606 * W), fill=255)                             # neck
+sd.rounded_rectangle((0.430 * W, 0.606 * W, 0.570 * W, 0.632 * W), radius=0.012 * W, fill=255)   # base
+img.paste(bg, (0, 0), screen)
 
 # The blue dot — the live connection, floating in the lower right like the family's accent.
 cx, cy, r = 0.795 * W, 0.775 * W, 0.058 * W
