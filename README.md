@@ -184,7 +184,7 @@ Foldside/App/Session/             Session screen, control dock, laptop lid, keyb
 Foldside/App/Library/             Computer list, editor, pairing, settings, setup guide
 scripts/build-deps-ios.sh         Builds OpenSSL static libs for iOS → Vendor/
 scripts/test-core-linux.sh        Builds moonlight-common-c and runs the crypto unit test
-scripts/make-icon.py              Draws the app icon at every iOS size (the foldable showing a remote desktop)
+scripts/make-icon.py              Draws the app icon at every iOS size (the device's screen filled with a remote PC desktop)
 .github/workflows/build.yml       CI: Linux checks + unsigned .ipa
 project.yml                       XcodeGen spec (the .xcodeproj is generated)
 ```

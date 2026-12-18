@@ -1,8 +1,9 @@
-"""Draws Foldside's app icon — the foldable opened flat, its off-white screen showing a remote
-desktop (wallpaper, a menu bar, a window with the three traffic-light buttons and a dock), with the
-family's blue connection dot — and writes the full iOS icon set into the asset catalogue. An empty
-monitor glyph read as abstract "two cards"; an actual desktop on the screen says "view another
-computer" at a glance. It keeps the family's charcoal gradient, off-white body and blue accent.
+"""Draws Foldside's app icon — the device opened flat, its off-white screen filled edge to edge with
+a remote PC desktop (one continuous wallpaper, an app window and a full-width taskbar), with the
+family's blue connection dot — and writes the full iOS icon set into the asset catalogue. The screen
+is a single desktop with no seam down the middle, so it reads as "viewing another computer" at a
+glance rather than as two blank cards. It keeps the family's charcoal gradient, off-white body and
+blue accent.
 
 Every size iOS asks for is emitted as its own file (not one 1024 for Xcode to downscale), so the
 Home Screen and Spotlight get a real @3x (180 px) icon on the iPhone Duo's 3× screens — a single
@@ -27,58 +28,69 @@ for y in range(W):
     t = y / (W - 1)
     d.line([(0, y), (W, y)], fill=tuple(int(TOP[i] + (BOTTOM[i] - TOP[i]) * t) for i in range(3)))
 
-# The foldable, opened flat and held in landscape: one off-white body (the two halves now read as a
-# single surface with only a faint crease at the hinge) whose screen shows a remote desktop. The
-# off-white border reads as the bezel.
+# The device, opened flat and held in landscape: one off-white body whose screen is filled by a
+# remote PC desktop. The off-white border reads as the bezel.
 BODY = (0.150, 0.245, 0.850, 0.655)                                   # outer rect, fractions of W
 RADIUS = 0.050                                                        # body corner radius
-INSET = 0.024                                                         # bezel thickness
+INSET = 0.020                                                         # bezel thickness (thin, so the screen dominates)
 d.rounded_rectangle([c * W for c in BODY], radius=RADIUS * W, fill=INK)
 
 sx0, sy0 = (BODY[0] + INSET) * W, (BODY[1] + INSET) * W               # screen glass, inside the bezel
 sx1, sy1 = (BODY[2] - INSET) * W, (BODY[3] - INSET) * W
+sw, sh = sx1 - sx0, sy1 - sy0                                         # screen size, for screen-relative placement
 
 # The desktop is drawn opaque on its own layer, then pasted through a rounded mask so it stops at the
 # screen's rounded corners.
 desk = Image.new("RGBA", (W, W), (0, 0, 0, 0))
 dd = ImageDraw.Draw(desk)
 
-# Wallpaper: a blue desktop gradient, lighter at the top.
-WTOP, WBOT = (150, 182, 250), (60, 104, 206)
+# Wallpaper: a blue desktop gradient, lighter at the top — one continuous surface from edge to edge,
+# with no crease down the middle, so the screen reads as a single desktop and not two cards.
+WTOP, WBOT = (150, 182, 250), (58, 102, 204)
 for y in range(int(sy0), int(sy1)):
-    t = (y - sy0) / (sy1 - sy0)
+    t = (y - sy0) / sh
     dd.line([(sx0, y), (sx1, y)], fill=tuple(int(WTOP[i] + (WBOT[i] - WTOP[i]) * t) for i in range(3)) + (255,))
 
-# A faint fold crease down the hinge, behind the window — a whisper of the foldable, not a seam that
-# splits the picture into two cards.
-dd.line((0.500 * W, sy0, 0.500 * W, sy1), fill=(52, 92, 188, 255), width=max(1, int(0.0022 * W)))
-
-# Menu bar across the top.
-dd.rectangle((sx0, sy0, sx1, sy0 + 0.028 * W), fill=(246, 247, 251, 255))
-
-# A desktop window with the three traffic-light buttons and a few lines of content.
-wx0, wy0, wx1, wy1 = 0.300 * W, 0.360 * W, 0.600 * W, 0.560 * W
-dd.rounded_rectangle((wx0, wy0, wx1, wy1), radius=0.016 * W, fill=(250, 250, 252, 255))
-dd.line((wx0, wy0 + 0.034 * W, wx1, wy0 + 0.034 * W), fill=(224, 225, 231, 255), width=max(1, int(0.002 * W)))
+# A desktop app window: a title bar with three window buttons, a left sidebar and a few lines of
+# content — the one clear "a program is open on that computer" cue that survives down to small sizes.
+wx0, wy0 = sx0 + 0.20 * sw, sy0 + 0.14 * sh
+wx1, wy1 = sx0 + 0.80 * sw, sy0 + 0.70 * sh
+bar = 0.11 * (wy1 - wy0)                                              # title-bar height
+dd.rounded_rectangle((wx0, wy0, wx1, wy1), radius=0.03 * sw, fill=(251, 251, 253, 255))
+dd.line((wx0, wy0 + bar, wx1, wy0 + bar), fill=(223, 225, 232, 255), width=max(1, int(0.003 * sw)))
 for i, col in enumerate([(255, 95, 87), (254, 188, 46), (40, 200, 64)]):
-    tcx, tcy, tr = wx0 + 0.022 * W + i * 0.024 * W, wy0 + 0.017 * W, 0.008 * W
+    tcx, tcy, tr = wx0 + 0.035 * sw + i * 0.040 * sw, wy0 + bar / 2, 0.014 * sw
     dd.ellipse((tcx - tr, tcy - tr, tcx + tr, tcy + tr), fill=col + (255,))
-for j in range(3):
-    ly = wy0 + 0.056 * W + j * 0.028 * W
-    dd.rounded_rectangle((wx0 + 0.022 * W, ly, wx0 + (0.022 + 0.20 - j * 0.03) * W, ly + 0.010 * W),
-                         radius=0.005 * W, fill=(222, 224, 231, 255))
+sbx = wx0 + 0.16 * (wx1 - wx0)                                        # left sidebar edge
+dd.rectangle((wx0, wy0 + bar, sbx, wy1), fill=(238, 240, 246, 255))
+for k in range(3):
+    ry = wy0 + bar + 0.10 * (wy1 - wy0) + k * 0.085 * (wy1 - wy0)
+    dd.rounded_rectangle((wx0 + 0.035 * sw, ry, sbx - 0.020 * sw, ry + 0.028 * (wy1 - wy0)),
+                         radius=0.006 * sw, fill=(214, 218, 228, 255))
+for j in range(4):                                                    # content lines in the main pane
+    ly = wy0 + bar + 0.12 * (wy1 - wy0) + j * 0.14 * (wy1 - wy0)
+    dd.rounded_rectangle((sbx + 0.035 * sw, ly, wx1 - (0.05 + j * 0.05) * sw, ly + 0.030 * (wy1 - wy0)),
+                         radius=0.008 * sw, fill=(220, 223, 231, 255))
 
-# Dock along the bottom, with a row of app tiles.
-dkx0, dkx1 = 0.360 * W, 0.640 * W
-dky1, dkh = sy1 - 0.016 * W, 0.044 * W
-dd.rounded_rectangle((dkx0, dky1 - dkh, dkx1, dky1), radius=0.016 * W, fill=(236, 240, 250, 255))
-tiles = [(79, 134, 247), (52, 199, 89), (255, 149, 10), (255, 69, 58)]
-tile, gap = 0.028 * W, 0.010 * W
-startx = (dkx0 + dkx1) / 2 - (len(tiles) * tile + (len(tiles) - 1) * gap) / 2
-ty0 = dky1 - dkh / 2 - tile / 2
-for i, col in enumerate(tiles):
-    tx = startx + i * (tile + gap)
-    dd.rounded_rectangle((tx, ty0, tx + tile, ty0 + tile), radius=0.006 * W, fill=col + (255,))
+# Taskbar across the full width of the screen: a dark bar with a blue start button, a row of app
+# buttons and a clock. Spanning the whole width reinforces that this is one screen, not two cards.
+tbh = 0.13 * sh
+tby0 = sy1 - tbh
+dd.rectangle((sx0, tby0, sx1, sy1), fill=(26, 30, 40, 240))
+oy = tby0 + tbh / 2
+orb = tbh * 0.26
+ocx = sx0 + 0.045 * sw + orb
+dd.ellipse((ocx - orb, oy - orb, ocx + orb, oy + orb), fill=BLUE + (255,))
+apps = [(226, 230, 238), (118, 162, 250), (120, 206, 140), (240, 170, 90)]
+aw = tbh * 0.44
+ax = ocx + orb + 0.045 * sw
+for col in apps:
+    dd.rounded_rectangle((ax, oy - aw / 2, ax + aw, oy + aw / 2), radius=0.006 * sw, fill=col + (255,))
+    ax += aw + 0.025 * sw
+for c in range(2):                                                    # a two-line "clock" at the right
+    cly = oy - 0.018 * sh + c * 0.030 * sh
+    dd.rounded_rectangle((sx1 - 0.12 * sw, cly, sx1 - 0.05 * sw, cly + 0.012 * sh),
+                         radius=0.004 * sw, fill=(206, 212, 224, 255))
 
 mask = Image.new("L", (W, W), 0)
 ImageDraw.Draw(mask).rounded_rectangle((sx0, sy0, sx1, sy1), radius=(RADIUS - INSET) * W, fill=255)
