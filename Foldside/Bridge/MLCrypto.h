@@ -42,6 +42,26 @@ int mlc_aes128_ecb(int encrypt, const uint8_t key[16], const uint8_t* in, size_t
 
 void mlc_sha256(const uint8_t* data, size_t len, uint8_t out[32]);
 void mlc_sha1(const uint8_t* data, size_t len, uint8_t out[20]);
+void mlc_md5(const uint8_t* data, size_t len, uint8_t out[16]);
+
+/// Apple "Diffie-Hellman" Screen Sharing auth (RFB security type 30), as macOS offers for an
+/// account name and password. Given the server's generator, prime modulus and public key, it
+/// runs the DH exchange, derives an AES-128 key as MD5(shared secret), encrypts the 128-byte
+/// credential block (username in bytes 0..63, password in 64..127, both NUL-terminated and
+/// random-padded) with AES-128-ECB, and returns that ciphertext plus the client's public key.
+///   generator    the 2-byte value the server sent.
+///   prime        the modulus (prime_len bytes, big-endian), prime_len = the server's key length.
+///   server_pub   the server's public key (prime_len bytes, big-endian).
+///   username/password  the macOS account credentials (NUL-terminated; truncated to 63 bytes).
+///   out_credentials    128 bytes, caller-allocated: the encrypted credential block to send.
+///   out_client_pub     prime_len bytes, caller-allocated: the client's public key to send.
+/// Returns 0 on success. prime_len must be 1..1024.
+int mlc_apple_dh_auth(uint16_t generator,
+                      const uint8_t* prime, size_t prime_len,
+                      const uint8_t* server_pub,
+                      const char* username, const char* password,
+                      uint8_t out_credentials[128],
+                      uint8_t* out_client_pub);
 
 /// Cryptographically secure random bytes.
 int mlc_random(uint8_t* buf, size_t len);

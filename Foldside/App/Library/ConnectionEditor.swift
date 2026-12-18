@@ -10,6 +10,9 @@ struct ConnectionEditor: View {
     @State private var showAdvanced = false
     @State private var showPairing = false
     @State private var confirmUnpair = false
+    // Screen Sharing credentials live only in the Keychain, never in `Connection`.
+    @State private var ssUsername: String
+    @State private var ssPassword: String
     let isNew: Bool
 
     init(connection: Connection, isNew: Bool) {
@@ -22,6 +25,8 @@ struct ConnectionEditor: View {
         _autoBitrate = State(initialValue: connection.bitrateKbps == 0)
         _showAdvanced = State(initialValue: connection.appName != "Desktop" || connection.port != 47989
                                             || !connection.macAddress.isEmpty)
+        _ssUsername = State(initialValue: ScreenSharingCredentials.username(for: connection.id))
+        _ssPassword = State(initialValue: ScreenSharingCredentials.password(for: connection.id))
     }
 
     private var hostIsEmpty: Bool { c.host.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -39,30 +44,60 @@ struct ConnectionEditor: View {
                 } header: {
                     Text("Computer")
                 } footer: {
-                    Text("The PC running Sunshine, e.g. my-pc.tailnet.ts.net, 100.101.102.103 or 192.168.1.20.")
+                    Text("The computer to connect to, e.g. my-pc.tailnet.ts.net, 100.101.102.103 or 192.168.1.20.")
                 }
 
-                Section {
-                    if store.isPaired(c.id) {
-                        Label("Paired with Sunshine", systemImage: "checkmark.seal.fill")
-                            .foregroundStyle(.green)
-                        Button("Pair again") { showPairing = true }
-                            .disabled(hostIsEmpty)
-                        Button("Forget pairing", role: .destructive) { confirmUnpair = true }
-                    } else {
-                        Button {
-                            showPairing = true
-                        } label: {
-                            Label("Pair with Sunshine…", systemImage: "link.badge.plus")
+                if RemoteCapability.canChooseBackend {
+                    Section {
+                        Picker("Protocol", selection: $c.backend) {
+                            ForEach(RemoteBackend.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
                         }
-                        .disabled(hostIsEmpty)
+                    } header: {
+                        Text("Protocol")
+                    } footer: {
+                        Text(c.backend == .moonlight
+                             ? "Moonlight streams the computer's live console from Sunshine, with hardware video."
+                             : "Apple Screen Sharing (VNC) reaches a Mac's login window and any user on the console, where Moonlight's input can't. No audio over Screen Sharing.")
                     }
-                } header: {
-                    Text("Pairing")
-                } footer: {
-                    Text("Foldside shows a 4-digit PIN; type it into Sunshine's web page on the PC (PIN tab). You only do this once per PC.")
                 }
 
+                if c.backend == .moonlight {
+                    Section {
+                        if store.isPaired(c.id) {
+                            Label("Paired with Sunshine", systemImage: "checkmark.seal.fill")
+                                .foregroundStyle(.green)
+                            Button("Pair again") { showPairing = true }
+                                .disabled(hostIsEmpty)
+                            Button("Forget pairing", role: .destructive) { confirmUnpair = true }
+                        } else {
+                            Button {
+                                showPairing = true
+                            } label: {
+                                Label("Pair with Sunshine…", systemImage: "link.badge.plus")
+                            }
+                            .disabled(hostIsEmpty)
+                        }
+                    } header: {
+                        Text("Pairing")
+                    } footer: {
+                        Text("Foldside shows a 4-digit PIN; type it into Sunshine's web page on the PC (PIN tab). You only do this once per PC.")
+                    }
+                } else {
+                    Section {
+                        TextField("Account name", text: $ssUsername)
+                            .textContentType(.username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("Password", text: $ssPassword)
+                            .textContentType(.password)
+                    } header: {
+                        Text("Screen Sharing")
+                    } footer: {
+                        Text("A macOS account name and password. Turn on Screen Sharing on the Mac: System Settings ▸ General ▸ Sharing ▸ Screen Sharing. Stored only in this iPhone's Keychain.")
+                    }
+                }
+
+                if c.backend == .moonlight {
                 Section {
                     Picker("Resolution", selection: $resolutionChoice) {
                         ForEach(ResolutionChoice.allCases) { Text($0.label).tag($0) }
@@ -106,6 +141,7 @@ struct ConnectionEditor: View {
                 } footer: {
                     Text("“This phone” mutes the PC's speakers while you're connected. Changes apply the next time you connect.")
                 }
+                }
 
                 Section("Touch") {
                     Picker("Start in", selection: $c.defaultInputMode) {
@@ -119,13 +155,20 @@ struct ConnectionEditor: View {
                 }
 
                 Section(isExpanded: $showAdvanced) {
-                    TextField("Sunshine app", text: $c.appName)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Stepper("HTTP port  \(c.port)", value: $c.port, in: 1...65535)
-                    Text("“Desktop” mirrors the PC's screen as it is. Sunshine's default port is 47989 (its web UI is on the next port up).")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    if c.backend == .moonlight {
+                        TextField("Sunshine app", text: $c.appName)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Stepper("HTTP port  \(c.port)", value: $c.port, in: 1...65535)
+                        Text("“Desktop” mirrors the PC's screen as it is. Sunshine's default port is 47989 (its web UI is on the next port up).")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Stepper("Screen Sharing port  \(c.screenSharingPort)", value: $c.screenSharingPort, in: 1...65535)
+                        Text("Apple Screen Sharing (VNC) listens on 5900 by default.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     TextField("MAC address (optional)", text: $c.macAddress)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
@@ -183,6 +226,11 @@ struct ConnectionEditor: View {
         // A new quality setting starts fresh instead of from a rate a slow network forced earlier.
         AdaptiveBitrate.remember(saved.effectiveBitrateKbps, for: saved)
         store.upsert(saved)
+        // Screen Sharing credentials are kept only in the Keychain, never in the saved library.
+        if saved.backend == .screenSharing {
+            ScreenSharingCredentials.save(username: ssUsername.trimmingCharacters(in: .whitespaces),
+                                          password: ssPassword, for: saved.id)
+        }
         dismiss()
     }
 }

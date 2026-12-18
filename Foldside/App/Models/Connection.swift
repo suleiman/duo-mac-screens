@@ -26,6 +26,11 @@ struct Connection: Identifiable, Codable, Hashable {
     /// The PC's MAC address (e.g. "AA:BB:CC:DD:EE:FF"), for Wake-on-LAN. Empty = no wake.
     var macAddress: String = ""
 
+    /// Which remote-desktop protocol this host speaks. Existing hosts load as Moonlight.
+    var backend: RemoteBackend = .moonlight
+    /// TCP port for Apple Screen Sharing (VNC/RFB). Only used when `backend == .screenSharing`.
+    var screenSharingPort: Int = 5900
+
     init() {}
 
     var displayName: String { name.isEmpty ? host : name }
@@ -50,17 +55,23 @@ struct Connection: Identifiable, Codable, Hashable {
     }
 
     /// Accepts "pc.tailnet.ts.net", "100.84.85.86", "10.0.0.5:47989", "[fd7a::1]:47989".
-    var endpoint: (host: String, port: Int) {
+    var endpoint: (host: String, port: Int) { parsedEndpoint(defaultPort: port) }
+
+    /// The host and TCP port for Apple Screen Sharing. An explicit ":port" in `host` still wins,
+    /// otherwise the Screen Sharing port (5900 by default) is used instead of the Sunshine one.
+    var screenSharingEndpoint: (host: String, port: Int) { parsedEndpoint(defaultPort: screenSharingPort) }
+
+    private func parsedEndpoint(defaultPort: Int) -> (host: String, port: Int) {
         let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("["), let close = trimmed.firstIndex(of: "]") {
             let h = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close])
             let rest = trimmed[trimmed.index(after: close)...]
             if rest.hasPrefix(":"), let p = Int(rest.dropFirst()) { return (h, p) }
-            return (h, port)
+            return (h, defaultPort)
         }
         let parts = trimmed.split(separator: ":")
         if parts.count == 2, let p = Int(parts[1]) { return (String(parts[0]), p) }
-        return (trimmed, port)
+        return (trimmed, defaultPort)
     }
 
     /// A deep link that opens Foldside and connects to this PC. Resolved by
@@ -87,7 +98,7 @@ struct Connection: Identifiable, Codable, Hashable {
     // Every field is optional on disk so older libraries (and the RDP-era format) still load.
     private enum CodingKeys: String, CodingKey {
         case id, name, host, port, width, height, fps, bitrateKbps, preferHEVC, sound, appName
-        case defaultInputMode, tint, lastConnected, macAddress
+        case defaultInputMode, tint, lastConnected, macAddress, backend, screenSharingPort
     }
 
     init(from decoder: Decoder) throws {
@@ -108,6 +119,10 @@ struct Connection: Identifiable, Codable, Hashable {
         tint = (try? c.decodeIfPresent(Tint.self, forKey: .tint)) ?? .teal
         lastConnected = try c.decodeIfPresent(Date.self, forKey: .lastConnected)
         macAddress = try c.decodeIfPresent(String.self, forKey: .macAddress) ?? ""
+        // Hosts saved before Screen Sharing existed have no backend field and stay on Moonlight,
+        // keeping their Sunshine pairing untouched.
+        backend = (try? c.decodeIfPresent(RemoteBackend.self, forKey: .backend)) ?? .moonlight
+        screenSharingPort = try c.decodeIfPresent(Int.self, forKey: .screenSharingPort) ?? 5900
     }
 }
 

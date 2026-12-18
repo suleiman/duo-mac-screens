@@ -5,7 +5,9 @@ It mirrors your Windows PC's **live console session**: the same desktop you see 
 monitor, which stays signed in and usable while you control it from the phone. It speaks
 the GameStream protocol (the one Moonlight uses) to [Sunshine](https://github.com/LizardByte/Sunshine)
 on the PC, through [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c),
-with hardware H.264/HEVC decoding. No relay server and no account.
+with hardware H.264/HEVC decoding. No relay server and no account. Each saved computer can
+instead speak **Apple Screen Sharing** (VNC) — useful for a Mac's login window or a second user
+on the console, where Moonlight's input can't reach. See [Apple Screen Sharing](#apple-screen-sharing-vnc).
 
 ## Built to iPhone Duo's displays
 
@@ -92,6 +94,31 @@ on the same network as the PC; over Tailscale or the internet it's best-effort, 
 router (or Tailscale's own wake) has to forward the packet, and may not reach a PC that's away.
 Nothing is needed on the PC.
 
+## Apple Screen Sharing (VNC)
+
+Each saved computer speaks either **Moonlight** (the default) or **Apple Screen Sharing** — pick
+it under **Protocol** when you add or edit a computer. The toggle appears wherever this build and
+OS support both backends; the capability check lives in one place (`RemoteCapability`) so the UI
+and the session layer always agree. Moonlight streams a Mac or PC's live console with hardware
+video. Screen Sharing (VNC/RFB over Tailscale) reaches what Moonlight's injected input can't: a
+Mac sitting at the **login window**, or a different user on the physical console after fast user
+switching.
+
+Screen Sharing signs in with a **macOS account name and password** using Apple's Diffie-Hellman
+authentication (RFB security type 30). The credentials are kept only in the iPhone's Keychain —
+never in the saved library, prefs, logs, crash reports or analytics. Turn the feature on first on
+the Mac: System Settings ▸ General ▸ Sharing ▸ Screen Sharing. The same input, pinch-zoom, laptop
+layout, trackpad and on-screen keyboard all work; the Win key maps to the Mac's **Command** and
+Alt to **Option**. Moonlight behaves exactly as before.
+
+**Limits.** Screen Sharing shares the physical console (and reaches the login window). It can't
+start the separate *log in as yourself* virtual session that Apple's own Screen Sharing app
+offers — that is an undocumented, Apple-only extension, so no third-party VNC client (Foldside
+included) can trigger it, and we share the console screen instead. There's no audio over Screen
+Sharing: the RFB protocol carries none. A Mac set up only for the legacy VNC password (rather than
+an account) isn't supported — use an account name and password; Foldside shows a clear error
+otherwise.
+
 ## What it does
 
 **Made for folding**
@@ -177,8 +204,10 @@ Nothing is needed on the PC.
 ```
 ThirdParty/moonlight-common-c/    GameStream client core (vendored; see VENDORED.md)
 Foldside/Bridge/MLStream.{h,c}    C glue: stream start/stop, VideoToolbox decoder, log
-Foldside/Bridge/MLCrypto.{h,c}    OpenSSL pairing crypto (client cert, AES, signatures)
+Foldside/Bridge/MLCrypto.{h,c}    OpenSSL crypto: GameStream pairing + Apple Screen Sharing DH auth
 Foldside/App/Stream/              Sunshine HTTP/pairing client, stream session, key tables
+Foldside/App/Stream/RemoteSession.swift  Backend-agnostic session interface (Moonlight + VNC)
+Foldside/App/Stream/VNC/          Apple Screen Sharing backend (RFB client, Apple auth, keymap)
 Foldside/App/Desktop/             Metal renderer, gesture/keyboard view, key strip
 Foldside/App/Session/             Session screen, control dock, laptop lid, keyboard and trackpad
 Foldside/App/Library/             Computer list, editor, pairing, settings, setup guide
@@ -229,8 +258,12 @@ scripts/test-core-linux.sh
 ```
 
 This builds the vendored moonlight-common-c with its own CMake (warnings are errors) and runs
-the pairing-crypto unit test (client certificate, PKCS#12, AES-ECB, RSA signatures) under
-AddressSanitizer and UBSan.
+the crypto unit test (client certificate, PKCS#12, AES-ECB, RSA signatures, and the Apple
+Screen Sharing Diffie-Hellman handshake) under AddressSanitizer and UBSan.
+
+The Swift logic tests (protocol abstraction, host migration, capability check and the VNC input
+mapping) live in `FoldsideTests` and run on a Mac with `xcodebuild -scheme Foldside test` or
+Xcode's Test action; the Build workflow builds only the app, so it doesn't run them.
 
 ## Setting up the Windows PC
 
@@ -260,6 +293,9 @@ to the internet.
   screen to the phone, save a screenshot to Photos (⋯ → Save screenshot). Files only go from the
   PC to the phone (through the helper).
 - Ctrl+Alt+Del can't reach Windows' secure desktop through Sunshine.
+- Apple Screen Sharing shares the Mac's physical console and login window; it can't open Apple's
+  separate "log in as yourself" virtual session (an undocumented, Apple-only feature), and has no
+  audio. See [Apple Screen Sharing](#apple-screen-sharing-vnc).
 - iOS doesn't expose the hinge angle, so Foldside can't tell "open flat" from
   "half-closed". It infers folded or unfolded from the screen size, defaults to the
   sensible layout, and remembers your choice for each posture and orientation.

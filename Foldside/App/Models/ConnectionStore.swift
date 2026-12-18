@@ -90,6 +90,7 @@ final class ConnectionStore: ObservableObject {
     func delete(_ connection: Connection) {
         connections.removeAll { $0.id == connection.id }
         clearServerCertificate(for: connection.id)
+        ScreenSharingCredentials.clear(for: connection.id)
         // Remove what the RDP-era app kept for this entry.
         Keychain.delete(account: connection.id.uuidString)
         Keychain.delete(account: "gw-" + connection.id.uuidString)

@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import CoreImage
 import CoreVideo
 import UIKit
@@ -33,7 +34,7 @@ enum MouseButton {
 /// One mirrored view of the PC's live console session, streamed from Sunshine over
 /// GameStream (Moonlight's protocol). Publishes state for SwiftUI.
 @MainActor
-final class StreamSession: ObservableObject {
+final class StreamSession: ObservableObject, RemoteSession {
     enum Phase: Equatable {
         case idle, connecting, connected, disconnected
         case needsPairing(String)
@@ -87,6 +88,15 @@ final class StreamSession: ObservableObject {
         self.store = store
         bitrateKbps = AdaptiveBitrate.start(for: connection)
     }
+
+    // MARK: RemoteSession publishers
+
+    var phasePublisher: AnyPublisher<Phase, Never> { $phase.eraseToAnyPublisher() }
+    var statusTextPublisher: AnyPublisher<String, Never> { $statusText.eraseToAnyPublisher() }
+    var desktopSizePublisher: AnyPublisher<CGSize, Never> { $desktopSize.eraseToAnyPublisher() }
+    var cursorPublisher: AnyPublisher<RemoteCursor, Never> { $cursor.eraseToAnyPublisher() }
+    var poorConnectionPublisher: AnyPublisher<Bool, Never> { $poorConnection.eraseToAnyPublisher() }
+    var statsPublisher: AnyPublisher<Stats?, Never> { $stats.eraseToAnyPublisher() }
 
     // MARK: Lifecycle
 

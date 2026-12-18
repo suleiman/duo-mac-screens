@@ -7,7 +7,9 @@
 #include <string.h>
 
 #include <openssl/bio.h>
+#include <openssl/bn.h>
 #include <openssl/buffer.h>
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/pkcs12.h>
@@ -210,6 +212,78 @@ int mlc_aes128_ecb(int encrypt, const uint8_t key[16], const uint8_t* in, size_t
 void mlc_sha256(const uint8_t* data, size_t len, uint8_t out[32]) { SHA256(data, len, out); }
 
 void mlc_sha1(const uint8_t* data, size_t len, uint8_t out[20]) { SHA1(data, len, out); }
+
+void mlc_md5(const uint8_t* data, size_t len, uint8_t out[16]) {
+	unsigned int n = 16;
+	// EVP (not the deprecated MD5() macro) so this stays clean under -Werror with OpenSSL 3.
+	(void)EVP_Digest(data, len, out, &n, EVP_md5(), NULL);
+}
+
+int mlc_apple_dh_auth(uint16_t generator,
+                      const uint8_t* prime, size_t prime_len,
+                      const uint8_t* server_pub,
+                      const char* username, const char* password,
+                      uint8_t out_credentials[128],
+                      uint8_t* out_client_pub) {
+	if (prime_len == 0 || prime_len > 1024) return -1;
+	int rc = -1;
+	BN_CTX* ctx = BN_CTX_new();
+	BIGNUM* p = BN_new();
+	BIGNUM* g = BN_new();
+	BIGNUM* priv = BN_new();
+	BIGNUM* pub = BN_new();
+	BIGNUM* peer = BN_new();
+	BIGNUM* shared = BN_new();
+	uint8_t* privbuf = malloc(prime_len);
+	uint8_t sharedbuf[1024];
+	uint8_t aeskey[16];
+	uint8_t creds[128];
+	if (!ctx || !p || !g || !priv || !pub || !peer || !shared || !privbuf) goto out;
+
+	if (!BN_bin2bn(prime, (int)prime_len, p)) goto out;
+	if (!BN_set_word(g, generator)) goto out;
+	if (!BN_bin2bn(server_pub, (int)prime_len, peer)) goto out;
+
+	// A random private exponent the width of the modulus; its exact range doesn't matter.
+	if (mlc_random(privbuf, prime_len) != 0) goto out;
+	if (!BN_bin2bn(privbuf, (int)prime_len, priv)) goto out;
+
+	if (!BN_mod_exp(pub, g, priv, p, ctx)) goto out;        // client public = g^priv mod p
+	if (!BN_mod_exp(shared, peer, priv, p, ctx)) goto out;  // shared = server_pub^priv mod p
+
+	if (BN_bn2binpad(shared, sharedbuf, (int)prime_len) < 0) goto out;
+	mlc_md5(sharedbuf, prime_len, aeskey);
+
+	if (mlc_random(creds, 128) != 0) goto out;
+	{
+		size_t ul = username ? strnlen(username, 63) : 0;
+		memcpy(creds, username, ul);
+		creds[ul] = 0;
+		size_t pl = password ? strnlen(password, 63) : 0;
+		memcpy(creds + 64, password, pl);
+		creds[64 + pl] = 0;
+	}
+	if (mlc_aes128_ecb(1, aeskey, creds, 128, out_credentials) != 0) goto out;
+	if (BN_bn2binpad(pub, out_client_pub, (int)prime_len) < 0) goto out;
+	rc = 0;
+
+out:
+	if (privbuf) {
+		OPENSSL_cleanse(privbuf, prime_len);
+		free(privbuf);
+	}
+	OPENSSL_cleanse(creds, sizeof(creds));
+	OPENSSL_cleanse(sharedbuf, sizeof(sharedbuf));
+	OPENSSL_cleanse(aeskey, sizeof(aeskey));
+	BN_free(p);
+	BN_free(g);
+	BN_clear_free(priv);
+	BN_free(pub);
+	BN_free(peer);
+	BN_clear_free(shared);
+	BN_CTX_free(ctx);
+	return rc;
+}
 
 int mlc_random(uint8_t* buf, size_t len) { return RAND_bytes(buf, (int)len) == 1 ? 0 : -1; }
 

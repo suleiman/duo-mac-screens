@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <openssl/bn.h>
 #include <openssl/pkcs12.h>
 #include <openssl/x509.h>
 
@@ -46,6 +47,62 @@ static void test_hash(void) {
 	mlc_sha1((const uint8_t*)"abc", 3, s1);
 	const uint8_t expect1[4] = {0xa9, 0x99, 0x3e, 0x36};
 	CHECK(memcmp(s1, expect1, 4) == 0);
+	uint8_t m[16];
+	mlc_md5((const uint8_t*)"abc", 3, m); // RFC 1321: 900150983cd24fb0d6963f7d28e17f72
+	const uint8_t expectm[4] = {0x90, 0x01, 0x50, 0x98};
+	CHECK(memcmp(m, expectm, 4) == 0);
+}
+
+// Apple Screen Sharing auth (RFB type 30): play the server's side and confirm the client's
+// encrypted credentials decrypt back to the account name and password. The DH identity
+// server_pub^client_priv == client_pub^server_priv holds for any modulus, so the round trip
+// validates the exchange, the MD5 key derivation and the AES-ECB credential layout at once.
+static void test_apple_dh(void) {
+	const size_t len = 64; // 512-bit modulus, like macOS uses
+	uint8_t prime[64], server_priv[64];
+	for (size_t i = 0; i < len; i++) {
+		prime[i] = (uint8_t)(0x9E ^ (i * 7 + 3));
+		server_priv[i] = (uint8_t)(0x41 ^ (i * 5 + 1));
+	}
+	prime[0] |= 0x80; // keep it a full-width, large modulus
+	prime[len - 1] |= 0x01;
+	const uint16_t generator = 2;
+
+	BN_CTX* ctx = BN_CTX_new();
+	BIGNUM* p = BN_bin2bn(prime, (int)len, NULL);
+	BIGNUM* g = BN_new();
+	BIGNUM* spriv = BN_bin2bn(server_priv, (int)len, NULL);
+	BIGNUM* spub = BN_new();
+	BN_set_word(g, generator);
+	CHECK(BN_mod_exp(spub, g, spriv, p, ctx) == 1); // server public = g^server_priv mod p
+	uint8_t server_pub[64];
+	CHECK(BN_bn2binpad(spub, server_pub, (int)len) == (int)len);
+
+	uint8_t cipher[128], client_pub[64];
+	CHECK(mlc_apple_dh_auth(generator, prime, len, server_pub, "alice", "s3cret!",
+	                        cipher, client_pub) == 0);
+
+	// Server side: shared = client_pub^server_priv mod p, then MD5 → AES key.
+	BIGNUM* cpub = BN_bin2bn(client_pub, (int)len, NULL);
+	BIGNUM* shared = BN_new();
+	CHECK(BN_mod_exp(shared, cpub, spriv, p, ctx) == 1);
+	uint8_t sharedbuf[64], key[16], plain[128];
+	CHECK(BN_bn2binpad(shared, sharedbuf, (int)len) == (int)len);
+	mlc_md5(sharedbuf, len, key);
+	CHECK(mlc_aes128_ecb(0, key, cipher, 128, plain) == 0);
+	CHECK(strcmp((const char*)plain, "alice") == 0);
+	CHECK(strcmp((const char*)(plain + 64), "s3cret!") == 0);
+
+	// A bad modulus length is rejected rather than read out of bounds.
+	CHECK(mlc_apple_dh_auth(generator, prime, 0, server_pub, "a", "b", cipher, client_pub) != 0);
+
+	BN_free(p);
+	BN_free(g);
+	BN_clear_free(spriv);
+	BN_free(spub);
+	BN_clear_free(cpub);
+	BN_clear_free(shared);
+	BN_CTX_free(ctx);
 }
 
 static void test_identity(void) {
@@ -128,6 +185,7 @@ static void test_random(void) {
 int main(void) {
 	test_aes();
 	test_hash();
+	test_apple_dh();
 	test_random();
 	test_identity();
 	if (failures) {

@@ -33,7 +33,7 @@ struct SessionScreen: View {
                 // Always the same view instance, only moved and resized between layouts.
                 DesktopContainer(controller: controller)
                     .overlay {
-                        PhaseOverlay(session: controller.session, controller: controller, onClose: close,
+                        PhaseOverlay(controller: controller, onClose: close,
                                      onPair: { showPairing = true }, onShowLog: { showLog = true })
                     }
                     .clipShape(RoundedRectangle(cornerRadius: laptop ? 4 : 0, style: .continuous))
@@ -90,7 +90,7 @@ struct SessionScreen: View {
 
     private var lidStatus: String {
         if controller.reconnecting { return "Reconnecting…" }
-        return switch controller.session.phase {
+        return switch controller.phase {
         case .connected: "Connected · open to use"
         case .idle, .connecting: "Connecting…"
         case .disconnected: "Disconnected"
@@ -107,7 +107,6 @@ struct SessionScreen: View {
 }
 
 private struct PhaseOverlay: View {
-    @ObservedObject var session: StreamSession
     @ObservedObject var controller: SessionController
     let onClose: () -> Void
     let onPair: () -> Void
@@ -117,23 +116,24 @@ private struct PhaseOverlay: View {
     var body: some View {
         Group { phaseContent }
             .onAppear { syncStats() }
-            .onDisappear { session.stopStats() }
-            .onChange(of: session.phase) { _, _ in syncStats() }
+            .onDisappear { controller.session.stopStats() }
+            .onChange(of: controller.phase) { _, _ in syncStats() }
             .onChange(of: showStats) { _, _ in syncStats() }
     }
 
     /// Runs the stats timer only while connected and the overlay is switched on.
     private func syncStats() {
-        if showStats, session.phase == .connected { session.startStats() } else { session.stopStats() }
+        if showStats, controller.phase == .connected { controller.session.startStats() }
+        else { controller.session.stopStats() }
     }
 
     @ViewBuilder private var phaseContent: some View {
-        switch session.phase {
+        switch controller.phase {
         case .idle, .connecting:
             connectingCard
         case .connected:
             ZStack(alignment: .top) {
-                if session.poorConnection {
+                if controller.poorConnection {
                     VStack {
                         Label("Slow connection", systemImage: "wifi.exclamationmark")
                             .font(.caption.weight(.semibold))
@@ -144,7 +144,7 @@ private struct PhaseOverlay: View {
                         Spacer()
                     }
                 }
-                if showStats, let stats = session.stats {
+                if showStats, let stats = controller.stats {
                     VStack {
                         StreamStatsOverlay(stats: stats)
                             .padding(.top, 10).padding(.trailing, 12)
@@ -212,8 +212,8 @@ private struct PhaseOverlay: View {
             ProgressView().controlSize(.large).tint(.white)
             Text("\(reconnecting ? "Reconnecting to" : "Connecting to") \(controller.connection.displayName)…")
                 .font(.headline)
-            if !session.statusText.isEmpty {
-                Text(session.statusText)
+            if !controller.statusText.isEmpty {
+                Text(controller.statusText)
                     .font(.subheadline).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 320)

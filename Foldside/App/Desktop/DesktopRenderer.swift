@@ -6,7 +6,7 @@ import MetalKit
 /// transform — the drawable always matches the screen, so zooming in costs nothing extra.
 @MainActor
 final class DesktopRenderer: NSObject, MTKViewDelegate {
-    weak var session: StreamSession?
+    weak var session: (any RemoteSession)?
     /// Where the desktop sits in the view, in points (may extend past the bounds when zoomed).
     var destinationRect: CGRect = .zero
     /// Use nearest-neighbour sampling when pixels are shown large (crisper text when zoomed).

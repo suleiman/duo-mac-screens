@@ -8,7 +8,7 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
 
     // MARK: Public state
 
-    var session: StreamSession? {
+    var session: (any RemoteSession)? {
         didSet {
             renderer?.session = session
             renderer?.reset()

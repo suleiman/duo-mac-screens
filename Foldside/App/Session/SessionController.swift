@@ -52,7 +52,7 @@ enum SessionLayout: String, CaseIterable, Identifiable {
 @MainActor
 final class SessionController: ObservableObject {
     let connection: Connection
-    let session: StreamSession
+    let session: any RemoteSession
     let input: InputController
     let desktopView: DesktopView
     private(set) lazy var keyStrip: KeyStripView = {
@@ -68,6 +68,12 @@ final class SessionController: ObservableObject {
     @Published private(set) var posture: Posture = .folded
     @Published private(set) var zoom: CGFloat = 1
     @Published private(set) var remoteResolution: CGSize = .zero
+    // Session state republished here so the UI observes the controller, not whichever backend
+    // (Moonlight or Screen Sharing) is behind `session`.
+    @Published private(set) var phase: StreamSession.Phase = .idle
+    @Published private(set) var statusText = ""
+    @Published private(set) var poorConnection = false
+    @Published private(set) var stats: StreamSession.Stats?
     /// Tap a window to zoom to just that window (needs the Foldside helper on the PC).
     @Published var windowFocus = UserDefaults.standard.bool(forKey: "windowFocus") {
         didSet { windowFocusChanged() }
@@ -89,7 +95,12 @@ final class SessionController: ObservableObject {
     init(connection: Connection, store: ConnectionStore) {
         self.connection = connection
         self.store = store
-        session = StreamSession(connection: connection, store: store)
+        // The capability check picks the backend to actually run, so a host whose saved protocol
+        // isn't available in this build still opens with whichever one is.
+        switch RemoteCapability.resolvedBackend(for: connection.backend) {
+        case .screenSharing: session = VNCSession(connection: connection)
+        case .moonlight: session = StreamSession(connection: connection, store: store)
+        }
         inputMode = connection.defaultInputMode
         let input = InputController()
         self.input = input
@@ -108,21 +119,33 @@ final class SessionController: ObservableObject {
         desktopView.onTapOutsideFocus = { [weak self] in self?.desktopView.setFocus(nil) }
         desktopView.onPaste = { [weak self] in self?.paste() }
 
-        session.$desktopSize
+        session.desktopSizePublisher
             .sink { [weak self] size in
                 self?.desktopView.setDesktopSize(size)
                 self?.remoteResolution = size
             }
             .store(in: &bag)
-        session.$cursor
+        session.cursorPublisher
             .sink { [weak self] _ in DispatchQueue.main.async { self?.desktopView.updateCursorLayer() } }
             .store(in: &bag)
-        session.$phase
-            .sink { [weak self] phase in self?.phaseChanged(phase) }
+        session.phasePublisher
+            .sink { [weak self] phase in
+                self?.phase = phase
+                self?.phaseChanged(phase)
+            }
             .store(in: &bag)
-        session.$poorConnection
+        session.poorConnectionPublisher
             .removeDuplicates()
-            .sink { [weak self] poor in self?.poorConnectionChanged(poor) }
+            .sink { [weak self] poor in
+                self?.poorConnection = poor
+                self?.poorConnectionChanged(poor)
+            }
+            .store(in: &bag)
+        session.statusTextPublisher
+            .sink { [weak self] text in self?.statusText = text }
+            .store(in: &bag)
+        session.statsPublisher
+            .sink { [weak self] stats in self?.stats = stats }
             .store(in: &bag)
     }
 
@@ -380,7 +403,7 @@ final class SessionController: ObservableObject {
     }
 
     private func saveThumbnail() {
-        if let img = session.snapshot() { store?.saveThumbnail(img, for: connection.id) }
+        if let img = session.snapshot(maxDimension: 640) { store?.saveThumbnail(img, for: connection.id) }
     }
 
     // MARK: Shortcuts

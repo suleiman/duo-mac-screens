@@ -10,8 +10,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.20.0"
-    CURRENT_PROJECT_VERSION: "27"
+    MARKETING_VERSION: "2.21.0"
+    CURRENT_PROJECT_VERSION: "28"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
 
@@ -128,6 +128,7 @@ targets:
         DEVELOPMENT_TEAM: ""
     dependencies:
       - target: MoonlightCommon
+      - sdk: Network.framework
       - sdk: Metal.framework
       # Hardware H.264/HEVC decoding.
       - sdk: VideoToolbox.framework
@@ -142,3 +143,18 @@ targets:
       - sdk: CoreImage.framework
       # Saving screenshots of the PC's screen to Photos.
       - sdk: Photos.framework
+
+  # Logic tests for the protocol abstraction, host migration, capability check and input
+  # mapping. Not built by the Build workflow (it builds only the Foldside scheme); run on a
+  # Mac with `xcodebuild -scheme Foldside test` or Xcode's Test action.
+  FoldsideTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: FoldsideTests
+    dependencies:
+      - target: Foldside
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.foldside.tests
