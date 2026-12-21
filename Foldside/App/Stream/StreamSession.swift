@@ -78,6 +78,14 @@ final class StreamSession: ObservableObject, RemoteSession {
     /// Bitrate for the next connect. Starts from what worked last time and is lowered by
     /// `SessionController` when the network can't keep up (see `AdaptiveBitrate`).
     var bitrateKbps: Int
+    /// An optional ceiling applied while the phone is easing off to save battery (see
+    /// `BatteryMonitor`). The lower of this and `bitrateKbps` wins, and the frame rate is held to
+    /// `cap.fps`. `SessionController` sets it from the power state; nil = full quality.
+    struct BatteryCap: Equatable {
+        var bitrateKbps: Int
+        var fps: Int
+    }
+    var batteryCap: BatteryCap?
     private weak var store: ConnectionStore?
     private var task: Task<Void, Never>?
     private var streamID: UInt64 = 0
@@ -190,19 +198,23 @@ final class StreamSession: ObservableObject, RemoteSession {
             iv[3] = UInt8(truncatingIfNeeded: keyID)
 
             let mode = connection.streamMode
+            // While easing off for battery, the lower of the two caps wins (bitrate and fps),
+            // so a battery cap composes with the network-chosen rate instead of fighting it.
+            let fps = min(mode.fps, batteryCap?.fps ?? mode.fps)
+            let streamBitrate = min(bitrateKbps, batteryCap?.bitrateKbps ?? bitrateKbps)
             let resume = info.currentGame != 0
             status(resume ? "Rejoining the running session…" : "Starting \(app.title)…")
             let request = GameStreamClient.LaunchRequest(
-                appID: app.id, width: mode.width, height: mode.height, fps: mode.fps,
+                appID: app.id, width: mode.width, height: mode.height, fps: fps,
                 remoteInputKey: key, remoteInputKeyID: keyID, playAudioOnPC: connection.playAudioOnPC)
             let rtspURL = try await client.launch(request, resume: resume)
             guard streamID == id, !Task.isCancelled else { return }
 
-            status("Starting the video stream at \(AdaptiveBitrate.label(bitrateKbps))…")
+            status("Starting the video stream at \(AdaptiveBitrate.label(streamBitrate))…")
             let params = MoonlightEngine.Params(
                 address: ep.host, appVersion: info.appVersion, gfeVersion: info.gfeVersion, rtspURL: rtspURL,
-                codecModeSupport: info.codecModeSupport, width: mode.width, height: mode.height, fps: mode.fps,
-                bitrateKbps: bitrateKbps, allowHEVC: connection.preferHEVC,
+                codecModeSupport: info.codecModeSupport, width: mode.width, height: mode.height, fps: fps,
+                bitrateKbps: streamBitrate, allowHEVC: connection.preferHEVC,
                 playAudio: connection.playAudioOnPhone, key: key, iv: iv)
             if connection.playAudioOnPhone { Self.activateAudioSession() }
             let result = await MoonlightEngine.shared.start(id: id, params: params, session: self)

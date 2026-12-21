@@ -223,6 +223,8 @@ struct SettingsView: View {
     @Binding var pointerSpeed: Double
     @AppStorage("autoReconnect") private var autoReconnect = true
     @AppStorage("autoReconnectTimeout") private var autoReconnectTimeout = 60.0
+    @AppStorage("lowPowerStreaming") private var lowPowerStreaming = true
+    @AppStorage("lowPowerStreamingThreshold") private var lowPowerStreamingThreshold = 20
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -237,10 +239,22 @@ struct SettingsView: View {
                             Text("2 minutes").tag(120.0)
                         }
                     }
+                    Toggle("Low Power streaming", isOn: $lowPowerStreaming)
+                    if lowPowerStreaming {
+                        Picker("Ease off below", selection: $lowPowerStreamingThreshold) {
+                            Text("10%").tag(10)
+                            Text("20%").tag(20)
+                            Text("30%").tag(30)
+                            Text("50%").tag(50)
+                        }
+                    }
                 } header: {
                     Text("Connection")
                 } footer: {
-                    Text("If the stream drops unexpectedly, Foldside rejoins the same desktop automatically — a few tries over this long — before showing the error. A pairing problem or a disconnect you ask for is never retried.")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("If the stream drops unexpectedly, Foldside rejoins the same desktop automatically — a few tries over this long — before showing the error. A pairing problem or a disconnect you ask for is never retried.")
+                        Text("Low Power streaming eases the stream down — lower bitrate, 30 fps — when the phone enters Low Power Mode or the battery falls below this level, then restores full quality once it's charging or recovered. It keeps a long session away from home from draining the battery.")
+                    }
                 }
                 Section {
                     Toggle("⌘ Command sends Ctrl", isOn: $commandSendsControl)

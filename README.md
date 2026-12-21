@@ -196,6 +196,12 @@ otherwise.
   desktop on its own, with a few tries over about a minute behind a "Reconnecting…" overlay,
   before falling back to the "Couldn't connect" card. A pairing problem or a disconnect you asked
   for is never retried. Turn it off, or change how long it keeps trying, under Settings.
+- **Eases off to save battery.** With **Low Power streaming** on (Settings → Connection, on by
+  default), when the phone enters Low Power Mode or the battery drops below your threshold,
+  Foldside steps the live stream down — lower bitrate and 30 fps — with a brief "Easing off to
+  save battery" note, then restores full quality once it's charging or the battery recovers. It
+  composes with the slow-network adapter (the lower cap wins) and uses hysteresis so hovering at
+  the threshold doesn't flip the quality back and forth.
 - When the app goes to the background the stream stops (the Desktop app keeps running on the
   PC) and resumes when you come back.
 - A **connection log** (Details on any error) shows each step, for diagnosing problems on the phone.

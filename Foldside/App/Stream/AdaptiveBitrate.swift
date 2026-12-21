@@ -22,6 +22,17 @@ enum AdaptiveBitrate {
         max(floorKbps, Int(Double(kbps) * 0.6 / 500) * 500)
     }
 
+    /// The bitrate ceiling while easing off to save battery — the same 60% step the slow-network
+    /// path uses, measured from the connection's own setting. The lower of this and the rate the
+    /// network settled on wins, so a battery cap never fights the network adapter.
+    static func batteryCap(for c: Connection) -> Int {
+        lowered(from: c.effectiveBitrateKbps)
+    }
+
+    /// Frame-rate ceiling while easing off for battery. A 60fps HEVC decode is one of the heaviest
+    /// things the phone does, so halving it to 30 saves the most for the least visible change.
+    static let batteryFpsCap = 30
+
     static func raised(from kbps: Int, for c: Connection) -> Int {
         min(c.effectiveBitrateKbps, Int(Double(kbps) * 1.3 / 500) * 500)
     }

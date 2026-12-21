@@ -147,6 +147,7 @@ final class SessionController: ObservableObject {
         session.statsPublisher
             .sink { [weak self] stats in self?.stats = stats }
             .store(in: &bag)
+        setUpBatteryMonitor()
     }
 
     // MARK: Slow network
@@ -199,6 +200,64 @@ final class SessionController: ObservableObject {
         let smoothFor = Date().timeIntervalSince(max(since, lastPoorAt ?? since))
         guard smoothFor > 180, session.bitrateKbps < connection.effectiveBitrateKbps else { return }
         AdaptiveBitrate.remember(AdaptiveBitrate.raised(from: session.bitrateKbps, for: connection), for: connection)
+    }
+
+    // MARK: Battery-aware low power
+
+    private var batteryMonitor: BatteryMonitor?
+    private var batteryEaseOff = false
+    private var shownBatteryNotice = false
+
+    /// Low Power streaming (Settings ▸ Connection), on by default. Only Moonlight has an
+    /// adjustable bitrate and frame rate, so Screen Sharing never eases off.
+    private var lowPowerStreamingEnabled: Bool {
+        UserDefaults.standard.object(forKey: "lowPowerStreaming") as? Bool ?? true
+    }
+    private var batteryThresholdPercent: Int {
+        UserDefaults.standard.object(forKey: "lowPowerStreamingThreshold") as? Int ?? 20
+    }
+
+    /// Starts watching the power state (if enabled) and eases the stream down while the phone is
+    /// in Low Power Mode or the battery is low, restoring it when charging or recovered. The cap
+    /// is applied through the same reconnect path the slow-network adapter uses.
+    private func setUpBatteryMonitor() {
+        guard lowPowerStreamingEnabled, session is StreamSession else { return }
+        let monitor = BatteryMonitor(thresholdPercent: batteryThresholdPercent)
+        monitor.easeOffPublisher
+            .removeDuplicates()
+            .sink { [weak self] easeOff in self?.batteryEaseOffChanged(easeOff) }
+            .store(in: &bag)
+        batteryMonitor = monitor
+    }
+
+    private func batteryEaseOffChanged(_ easeOff: Bool) {
+        batteryEaseOff = easeOff
+        applyBatteryCap()
+        // Only act on a running stream; the cap set above is honoured by the next connect anyway.
+        guard session.phase == .connected else { return }
+        noteBatteryEaseOffIfNeeded()
+        // Renegotiate the live stream at the new cap (easing off) or back to full quality.
+        session.disconnect()
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            self?.reconnect(keepingSteps: true)
+        }
+    }
+
+    private func applyBatteryCap() {
+        guard let stream = session as? StreamSession else { return }
+        stream.batteryCap = batteryEaseOff
+            ? StreamSession.BatteryCap(bitrateKbps: AdaptiveBitrate.batteryCap(for: connection),
+                                       fps: AdaptiveBitrate.batteryFpsCap)
+            : nil
+    }
+
+    /// Shows the one-time "Easing off to save battery" note the first time the stream eases off
+    /// during this session (whether it kicked in mid-stream or the stream started eased off).
+    private func noteBatteryEaseOffIfNeeded() {
+        guard batteryEaseOff, !shownBatteryNotice, session.phase == .connected else { return }
+        shownBatteryNotice = true
+        showNotice("Easing off to save battery.")
     }
 
     // MARK: Screen / posture
@@ -279,6 +338,7 @@ final class SessionController: ObservableObject {
             connectedAt = Date()
             endAutoReconnect()
             startInbox()
+            noteBatteryEaseOffIfNeeded()
             desktopView.becomeFirstResponderIfNeeded()
             desktopView.updateCursorLayer()
         case .failed:
