@@ -116,6 +116,7 @@ struct ControlDock: View {
                         Button { controller.sendCombo([Scancode.lwin], Scancode.space) } label: { Label("Switch language (Win+Space)", systemImage: "globe") }
                         Button { controller.sendCombo([Scancode.lwin, Scancode.lshift], 0x1F) } label: { Label("Snip (Win+Shift+S)", systemImage: "scissors") }
                         Button { controller.paste() } label: { Label("Paste from iPhone", systemImage: "doc.on.clipboard") }
+                        Button { controller.getPCClipboard() } label: { Label("Get PC clipboard", systemImage: "doc.on.clipboard.fill") }
                     }
                     Section("Capture") {
                         Button { controller.saveScreenshot() } label: { Label("Save screenshot", systemImage: "camera") }

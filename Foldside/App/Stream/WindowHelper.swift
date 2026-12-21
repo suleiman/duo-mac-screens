@@ -12,6 +12,10 @@ enum WindowHelper {
         let window: Window?
     }
 
+    private struct ClipboardReply: Decodable {
+        let text: String?
+    }
+
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 1.5
@@ -37,5 +41,19 @@ enum WindowHelper {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         let reply = try JSONDecoder().decode(Reply.self, from: data)
         return reply.window.map { CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h) }
+    }
+
+    /// The PC's current clipboard text (text only), or `nil` when it's empty or not text.
+    /// Throws when the helper can't be reached. Pull-on-tap; nothing is polled in the background.
+    static func fetchClipboard(host: String) async throws -> String? {
+        var c = URLComponents()
+        c.scheme = "http"
+        c.host = host
+        c.port = port
+        c.path = "/clipboard"
+        guard let url = c.url else { throw URLError(.badURL) }
+        let (data, response) = try await session.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(ClipboardReply.self, from: data).text
     }
 }

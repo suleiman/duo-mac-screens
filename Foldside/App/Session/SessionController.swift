@@ -513,6 +513,32 @@ final class SessionController: ObservableObject {
         }
     }
 
+    /// Pulls the PC's clipboard text onto the iPhone's pasteboard on demand (text only, nothing
+    /// is synced in the background). Needs the Foldside helper on the PC, like Focus window; an
+    /// empty or non-text clipboard, or an unreachable helper, each show a notice instead.
+    func getPCClipboard() {
+        let host = connection.endpoint.host
+        Task { [weak self] in
+            do {
+                let text = try await WindowHelper.fetchClipboard(host: host)
+                guard let self else { return }
+                guard let text, !text.isEmpty else {
+                    self.showNotice("The PC's clipboard is empty or isn't text.")
+                    return
+                }
+                UIPasteboard.general.string = text
+                let oneLine = text.replacingOccurrences(of: "\n", with: " ")
+                    .replacingOccurrences(of: "\r", with: " ")
+                    .trimmingCharacters(in: .whitespaces)
+                let preview = oneLine.count > 60 ? String(oneLine.prefix(60)) + "…" : oneLine
+                self.showNotice(preview.isEmpty ? "Copied the PC's clipboard to this iPhone."
+                                                 : "Copied from the PC: “\(preview)”")
+            } catch {
+                self?.showNotice("Get PC clipboard needs the Foldside helper running on the PC.")
+            }
+        }
+    }
+
     func resetZoom() { desktopView.resetZoom() }
 
     // MARK: Wake-on-LAN

@@ -7,6 +7,8 @@
 2. Sending files to the phone: Explorer's "Send to > Foldside (iPhone)" copies files into an
    outbox; a connected phone downloads them into its Files app, and the outbox copy is then
    deleted. Folders are sent as .zip files. Only files in the outbox are ever served.
+3. Clipboard: on request the phone can read the PC's clipboard text (pull on tap, text only,
+   length-capped). It never writes the clipboard or reads anything but text.
 
     pythonw foldside_helper.py --host 100.x.y.z [--port 48500]   # serve
     pythonw foldside_helper.py --send FILE [FILE ...]            # queue files for the phone
@@ -26,13 +28,14 @@ from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = 2
+VERSION = 3
 
 OUTBOX = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "FoldsideHelper", "Outbox")
 FILE_ID = re.compile(r"^[0-9a-f]{32}$")
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 # Physical pixels everywhere, whatever the display scaling.
 user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
@@ -61,9 +64,25 @@ user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 user32.IsZoomed.argtypes = [wintypes.HWND]
 dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
 
+user32.OpenClipboard.argtypes = [wintypes.HWND]
+user32.OpenClipboard.restype = wintypes.BOOL
+user32.CloseClipboard.restype = wintypes.BOOL
+user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+user32.IsClipboardFormatAvailable.restype = wintypes.BOOL
+user32.GetClipboardData.argtypes = [wintypes.UINT]
+user32.GetClipboardData.restype = wintypes.HANDLE
+kernel32.GlobalLock.argtypes = [wintypes.HANDLE]
+kernel32.GlobalLock.restype = wintypes.LPVOID
+kernel32.GlobalUnlock.argtypes = [wintypes.HANDLE]
+kernel32.GlobalSize.argtypes = [wintypes.HANDLE]
+kernel32.GlobalSize.restype = ctypes.c_size_t
+
 GA_ROOT = 2
 MONITOR_DEFAULTTOPRIMARY = 1
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
+CF_UNICODETEXT = 13
+# The phone only pulls text on demand; cap it so a huge clipboard can't make an enormous reply.
+CLIPBOARD_MAX_CHARS = 256 * 1024
 # The desktop and taskbar are not "windows" to zoom to.
 SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 
@@ -117,6 +136,37 @@ def window_at(sx, sy, sw, sh):
         "title": text(user32.GetWindowTextW, root),
         "maximized": bool(user32.IsZoomed(root)),
     }
+
+
+def read_clipboard():
+    """The PC's clipboard as text, or None when it's empty or not text. Length is capped so a
+    huge clipboard can't produce an enormous reply; a clipboard held by another app reads as
+    None rather than raising."""
+    if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+        return None
+    if not user32.OpenClipboard(None):
+        return None
+    try:
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return None
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return None
+        try:
+            chars = kernel32.GlobalSize(handle) // ctypes.sizeof(ctypes.c_wchar)
+            if chars > CLIPBOARD_MAX_CHARS:
+                # Read only the capped prefix rather than the whole (possibly huge) buffer.
+                text = ctypes.wstring_at(ptr, CLIPBOARD_MAX_CHARS)
+            else:
+                text = ctypes.c_wchar_p(ptr).value or ""
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+    # A capped read stops mid-string; drop anything past a NUL so we never return junk.
+    text = text.split("\x00", 1)[0]
+    return text or None
 
 
 # Outbox layout: OUTBOX/<32 hex id>/<file name>, one file per id.
@@ -189,6 +239,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(404, {"error": "not found"})
                     return
                 self.send_file(path)
+            elif url.path == "/clipboard":
+                self.reply(200, {"text": read_clipboard()})
             elif url.path == "/window-at":
                 sx, sy = float(q["sx"]), float(q["sy"])
                 sw, sh = float(q["sw"]), float(q["sh"])

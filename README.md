@@ -169,6 +169,10 @@ otherwise.
 - **Paste from iPhone.** Copy on the phone, then paste the text into the PC a character at a time
   as Unicode — nothing to install on the PC. It's on the key strip and under ⋯ → Send, and a
   hardware ⌘V triggers it (unless ⌘ is set to send Ctrl, where ⌘V is a plain Ctrl+V).
+- **Get the PC's clipboard.** ⋯ → Send ▸ **Get PC clipboard** pulls the PC's clipboard text onto
+  the iPhone's pasteboard on demand (text only, nothing syncs in the background), with a note
+  confirming what arrived — or saying so when it's empty or not text. It uses the Foldside helper
+  on the PC, like Focus window.
 - **Hardware keyboards** send real keys (translated to Windows virtual-key codes), so
   shortcuts work. ⌘ maps to the Windows key, or to Ctrl if you set it.
 - **Laptop trackpad** (under the keyboard), like a laptop touchpad: one finger moves the pointer,
@@ -298,10 +302,10 @@ to the internet.
 ## Known limits
 
 - Stereo sound only (no surround).
-- Clipboard sync is one way: you can paste the iPhone's text into the PC (⋯ → Send, the key
-  strip, or a hardware ⌘V), but the PC's clipboard isn't sent back. To bring what's on the PC's
-  screen to the phone, save a screenshot to Photos (⋯ → Save screenshot). Files only go from the
-  PC to the phone (through the helper).
+- Clipboard is text-only and pulled on tap, never synced in the background. You can paste the
+  iPhone's text into the PC any time (⋯ → Send, the key strip, or a hardware ⌘V); bringing the
+  PC's clipboard back (⋯ → Send ▸ Get PC clipboard) needs the Foldside helper running on the PC,
+  like Focus window. Files only go from the PC to the phone (through the helper).
 - Ctrl+Alt+Del can't reach Windows' secure desktop through Sunshine.
 - Apple Screen Sharing shares the Mac's physical console and login window; it can't open Apple's
   separate "log in as yourself" virtual session (an undocumented, Apple-only feature), and has no
