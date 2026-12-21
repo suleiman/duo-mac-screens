@@ -14,6 +14,7 @@ struct ControlDock: View {
     @AppStorage("dock.collapsed") private var collapsed = false
     @AppStorage(Skin.storageKey) private var skinRaw = Skin.charcoal.rawValue
     @AppStorage(KeySounds.enabledKey) private var keySounds = true
+    @AppStorage(Haptics.enabledKey) private var haptics = true
     @AppStorage(LaptopKeyboardView.autocorrectKey) private var autocorrect = true
     @AppStorage(DesktopView.pointerSizeKey) private var pointerSize = 26.0
     @AppStorage(StreamSession.statsOverlayKey) private var streamStats = false
@@ -127,6 +128,7 @@ struct ControlDock: View {
                             ForEach(Skin.allCases) { Text($0.label).tag($0.rawValue) }
                         }
                         Toggle(isOn: $keySounds) { Label("Key sounds", systemImage: "speaker.wave.2") }
+                        Toggle(isOn: $haptics) { Label("Haptics", systemImage: "hand.tap") }
                         Toggle(isOn: $autocorrect) { Label("Autocorrect", systemImage: "textformat.abc.dottedunderline") }
                         Picker(selection: $pointerSize) {
                             Text("Off").tag(0.0)

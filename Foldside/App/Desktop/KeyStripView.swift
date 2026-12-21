@@ -41,7 +41,10 @@ final class KeyStripView: UIInputView {
 
         var items: [Item] = [
             .key("esc", Scancode.escape), .key("tab", Scancode.tab),
-            .action("doc.on.clipboard", "Paste from iPhone") { [weak self] in self?.onPaste?() },
+            .action("doc.on.clipboard", "Paste from iPhone") { [weak self] in
+                Haptics.shared.play(.down)
+                self?.onPaste?()
+            },
             .divider,
             .modifier(.ctrl), .modifier(.alt), .modifier(.shift), .modifier(.win),
             .divider,
@@ -100,7 +103,10 @@ final class KeyStripView: UIInputView {
         case let .key(title, sc):
             return makeButton(title: title) { [weak self] in self?.input.tap(sc) }
         case let .symbol(name, sc, label):
-            return makeButton(symbol: name, label: label, repeats: true) { [weak self] in self?.input.tap(sc) }
+            return makeButton(symbol: name, label: label, repeats: true) { [weak self] in
+                Haptics.shared.play(.down)
+                self?.input.tap(sc)
+            }
         case let .modifier(m):
             let b = makeButton(title: m.label) { [weak self] in self?.input.cycle(m) }
             modifierButtons[m] = b

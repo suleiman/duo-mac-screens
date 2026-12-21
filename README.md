@@ -141,6 +141,10 @@ otherwise.
 - **Key sounds.** A mechanical click and thock on every key, synthesized in the app (no sound
   files); deeper with stabilizer rattle on the space bar. Plays even with the silent switch on;
   turn it off under ⋯ → Key sounds.
+- **Haptics.** A light tap under every keypress, a softer one on release, a firmer one when a
+  sticky modifier latches or locks, and a crisp detent as the volume knob passes each step — so
+  the keyboard feels physical in a quiet room or on a call, where sounds are off. On by default,
+  independent of the silent switch and of Key sounds; turn it off under ⋯ → Haptics.
 - **Looks.** Charcoal (default), Graphite, Silver or Retro, from the session's ⋯ menu (Laptop look).
 - **Closed lid on the cover screen.** Close the phone during a session and the cover screen
   shows the back of the laptop's lid with a glowing emblem, the computer's name and the

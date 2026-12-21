@@ -67,7 +67,6 @@ final class LaptopKeyboardView: UIView {
     private var fnLatch: InputController.Latch = .off
     private var repeatTimer: Timer?
     private var repeatScancode: UInt32?
-    private let haptic = UIImpactFeedbackGenerator(style: .light)
     private var bag = Set<AnyCancellable>()
 
     // Knob: one touch at a time turns it.
@@ -227,7 +226,12 @@ final class LaptopKeyboardView: UIView {
                 continue
             }
             touchCell[id] = i
-            haptic.impactOccurred(intensity: 0.55)
+            // Light tap on key-down; modifiers and Fn get a firmer tap when they latch or
+            // lock (in the switch below), so they're left out here.
+            switch def.action {
+            case .modifier, .fn: break
+            default: Haptics.shared.play(.down)
+            }
             KeySounds.shared.play(def.sound)
             caps[i].setPressed(true)
             if def.isLetter, typingHelpAllowed, !swiping {
@@ -252,9 +256,11 @@ final class LaptopKeyboardView: UIView {
             switch def.action {
             case let .modifier(m):
                 input.cycle(m)
+                Haptics.shared.play(input.latch(m) == .off ? .up : .latch)
             case .fn:
                 fnLatch = fnLatch == .off ? .once : (fnLatch == .once ? .locked : .off)
                 refreshLatches()
+                Haptics.shared.play(fnLatch == .off ? .up : .latch)
             case .caps:
                 input.press(Scancode.capsLock)
                 input.release(Scancode.capsLock)
@@ -268,7 +274,7 @@ final class LaptopKeyboardView: UIView {
                 break
             }
         }
-        haptic.prepare()
+        Haptics.shared.prepare()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -291,7 +297,7 @@ final class LaptopKeyboardView: UIView {
             input.release(code)
             caps[i].knobAngle += up ? 0.42 : -0.42
             KeySounds.shared.play(.tick)
-            UISelectionFeedbackGenerator().selectionChanged()
+            Haptics.shared.play(.tick)
         }
     }
 
@@ -305,6 +311,7 @@ final class LaptopKeyboardView: UIView {
             if !touchCell.values.contains(i) { caps[i].setPressed(false) }
             if committedTouches.remove(id) != nil {
                 KeySounds.shared.play(.up)
+                Haptics.shared.play(.up)
                 continue
             }
             if id == letterTouch {
@@ -315,12 +322,14 @@ final class LaptopKeyboardView: UIView {
                 knobTouch = nil
                 if !knobMoved && !cancelled {
                     KeySounds.shared.play(.down)
+                    Haptics.shared.play(.down)
                     input.press(Scancode.volumeMute)
                     input.release(Scancode.volumeMute)
                 }
                 continue
             }
             KeySounds.shared.play(caps[i].def.sound == .space ? .spaceUp : .up)
+            Haptics.shared.play(.up)
             if let code = touchScancode.removeValue(forKey: id) {
                 if repeatScancode == code { stopRepeat() }
                 input.release(code)
@@ -420,7 +429,7 @@ final class LaptopKeyboardView: UIView {
 
     private func suggestionTapped(_ index: Int) {
         KeySounds.shared.play(.down)
-        UISelectionFeedbackGenerator().selectionChanged()
+        Haptics.shared.play(.tick)
         switch undoable {
         case let .corrected(original, typed)?:
             // Put back what was typed (the bar's first item), keeping the space after it.
@@ -504,6 +513,7 @@ final class LaptopKeyboardView: UIView {
             return
         }
         KeySounds.shared.play(.up)
+        Haptics.shared.play(.up)
         if letterHeld {
             letterHeld = false
             if let code = touchScancode.removeValue(forKey: id) {
@@ -597,6 +607,7 @@ final class LaptopKeyboardView: UIView {
         super.didMoveToWindow()
         if window != nil {
             KeySounds.shared.prepare()
+            Haptics.shared.prepare()
             return
         }
         stopRepeat()
