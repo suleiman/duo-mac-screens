@@ -286,6 +286,7 @@ struct SettingsView: View {
     @AppStorage("wakeBeforeConnect") private var wakeBeforeConnect = true
     @AppStorage("lowPowerStreaming") private var lowPowerStreaming = true
     @AppStorage("lowPowerStreamingThreshold") private var lowPowerStreamingThreshold = 20
+    @ObservedObject private var shortcuts = KeyShortcutStore.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -325,6 +326,17 @@ struct SettingsView: View {
                     Text("Hardware keyboard")
                 } footer: {
                     Text("Off: ⌘ is the Windows key. On: ⌘C / ⌘V work like Ctrl+C / Ctrl+V.")
+                }
+                Section {
+                    NavigationLink {
+                        ShortcutList()
+                    } label: {
+                        LabeledContent("My shortcuts", value: "\(shortcuts.shortcuts.count)")
+                    }
+                } header: {
+                    Text("Keyboard")
+                } footer: {
+                    Text("Key combinations you save once, like Alt+F4 or Win+V, and send with one tap from ⋯ → Send or the key strip.")
                 }
                 Section("Trackpad") {
                     VStack(alignment: .leading) {

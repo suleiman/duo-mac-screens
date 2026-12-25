@@ -34,6 +34,18 @@ enum Scancode {
     static let volumeDown: UInt32 = 0x12E
     static let volumeUp: UInt32 = 0x130
     static let numLock: UInt32 = 0x45
+    // Punctuation keys (US layout), for the shortcut key picker.
+    static let minus: UInt32 = 0x0C
+    static let equals: UInt32 = 0x0D
+    static let leftBracket: UInt32 = 0x1A
+    static let rightBracket: UInt32 = 0x1B
+    static let backslash: UInt32 = 0x2B
+    static let semicolon: UInt32 = 0x27
+    static let quote: UInt32 = 0x28
+    static let grave: UInt32 = 0x29
+    static let comma: UInt32 = 0x33
+    static let period: UInt32 = 0x34
+    static let slash: UInt32 = 0x35
 
     static func function(_ n: Int) -> UInt32 {
         switch n {

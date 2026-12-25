@@ -72,6 +72,28 @@ final class BackendTests: XCTestCase {
         XCTAssertEqual(VNCKeyMap.keysym(for: Unicode.Scalar(UInt32(0x20AC))!), 0x0100_20AC) // € → Unicode keysym
     }
 
+    // MARK: My shortcuts
+
+    func testKeyShortcutRoundTrips() throws {
+        let s = KeyShortcut(name: "Reopen tab", modifiers: [Scancode.lctrl, Scancode.lshift], key: 0x14)
+        let data = try JSONEncoder().encode([s])
+        let back = try JSONDecoder().decode([KeyShortcut].self, from: data)
+        XCTAssertEqual(back, [s])
+        XCTAssertEqual(back.first?.id, s.id)
+    }
+
+    func testKeyShortcutLabel() {
+        // Modifiers read in a fixed order, however they were stored.
+        XCTAssertEqual(KeyShortcut(name: "", modifiers: [Scancode.lshift, Scancode.lctrl], key: 0x14).label, "Ctrl+Shift+T")
+        XCTAssertEqual(KeyShortcut(name: "", modifiers: [Scancode.lshift, Scancode.lwin], key: 0x1F).label, "Win+Shift+S")
+        XCTAssertEqual(KeyShortcut(name: "", modifiers: [Scancode.lalt], key: Scancode.function(4)).label, "Alt+F4")
+        XCTAssertEqual(KeyShortcut(name: "", modifiers: [Scancode.lwin], key: Scancode.period).label, "Win+.")
+        XCTAssertEqual(KeyShortcut(name: "", modifiers: [], key: Scancode.function(2)).label, "F2")
+        // An unnamed shortcut shows its keys; a named one keeps its name.
+        XCTAssertEqual(KeyShortcut(name: " ", modifiers: [Scancode.lctrl], key: Scancode.grave).displayName, "Ctrl+`")
+        XCTAssertEqual(KeyShortcut(name: "Rename", modifiers: [], key: Scancode.function(2)).displayName, "Rename")
+    }
+
     // MARK: Protocol abstraction
 
     @MainActor

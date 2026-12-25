@@ -5,6 +5,7 @@ struct SessionScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var showGestureHelp = false
+    @State private var showShortcutEditor = false
     @State private var showPairing = false
     @State private var showLog = false
     @AppStorage(Skin.storageKey) private var skinRaw = Skin.charcoal.rawValue
@@ -43,7 +44,8 @@ struct SessionScreen: View {
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .overlay {
-                ControlDock(controller: controller, showGestureHelp: $showGestureHelp, onClose: close,
+                ControlDock(controller: controller, showGestureHelp: $showGestureHelp,
+                            showShortcutEditor: $showShortcutEditor, onClose: close,
                             area: dockArea)
             }
             .overlay(alignment: .top) {
@@ -81,6 +83,7 @@ struct SessionScreen: View {
         .preferredColorScheme(.dark)
         .onChange(of: scenePhase) { _, phase in controller.scenePhaseChanged(phase) }
         .sheet(isPresented: $showGestureHelp) { GestureHelpView() }
+        .sheet(isPresented: $showShortcutEditor) { ShortcutEditor() }
         .sheet(isPresented: $showPairing) {
             PairingView(connection: controller.connection) { controller.reconnect() }
                 .environmentObject(store)

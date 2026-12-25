@@ -5,6 +5,7 @@ import SwiftUI
 struct ControlDock: View {
     @ObservedObject var controller: SessionController
     @Binding var showGestureHelp: Bool
+    @Binding var showShortcutEditor: Bool
     let onClose: () -> Void
     /// In laptop layout, the PC's screen inside the lid: the dock stays there, off the keyboard.
     var area: CGRect? = nil
@@ -18,6 +19,7 @@ struct ControlDock: View {
     @AppStorage(LaptopKeyboardView.autocorrectKey) private var autocorrect = true
     @AppStorage(DesktopView.pointerSizeKey) private var pointerSize = 26.0
     @AppStorage(StreamSession.statsOverlayKey) private var streamStats = false
+    @ObservedObject private var shortcuts = KeyShortcutStore.shared
     @GestureState private var drag: CGSize = .zero
 
     private var anchorRaw: Int {
@@ -107,6 +109,14 @@ struct ControlDock: View {
                 }
 
                 Menu {
+                    Section("My shortcuts") {
+                        ForEach(shortcuts.shortcuts) { s in
+                            Button { controller.sendCombo(s.modifiers, s.key) } label: {
+                                Text(s.displayName == s.label ? s.label : "\(s.displayName) (\(s.label))")
+                            }
+                        }
+                        Button { showShortcutEditor = true } label: { Label("Edit shortcuts…", systemImage: "pencil") }
+                    }
                     Section("Send") {
                         Button { controller.session.ctrlAltDel() } label: { Label("Ctrl + Alt + Del", systemImage: "lock") }
                         Button { controller.sendWindowsKey() } label: { Label("Windows key (Start)", systemImage: "square.grid.2x2") }

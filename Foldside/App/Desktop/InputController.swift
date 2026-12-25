@@ -62,6 +62,16 @@ final class InputController: ObservableObject {
         withModifiers { session?.tap(scancode) }
     }
 
+    /// A saved shortcut: its own modifiers around the key, and nothing else. Sticky latches are
+    /// neither applied nor used up.
+    func combo(_ modifiers: [UInt32], _ key: UInt32) {
+        guard let session else { return }
+        let mods = modifiers.filter { !heldHardware.contains($0) }
+        for m in mods { session.key(m, down: true) }
+        session.tap(key)
+        for m in mods.reversed() { session.key(m, down: false) }
+    }
+
     /// Modifiers pressed on behalf of each on-screen key that is currently down.
     private var modifiersForKey: [UInt32: [Modifier]] = [:]
 

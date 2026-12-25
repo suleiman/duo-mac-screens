@@ -174,6 +174,12 @@ otherwise.
 - **Key strip** above the keyboard: Esc, Tab, a Paste key that types the iPhone's clipboard into
   the PC, sticky Ctrl/Alt/Shift/Win, arrows with auto-repeat, Del/Home/End/PgUp/PgDn and F1–F12.
   Typed text is sent as Unicode.
+- **My shortcuts.** Save your own key combinations — a name, any of Ctrl / Alt / Shift / Win and
+  one key — and send them with one tap: they get their own section at the top of ⋯ → Send, and
+  the first six sit at the start of the key strip, ahead of Esc. Add, rename, reorder and delete
+  them under Settings → My shortcuts, or mid-session from ⋯ → Send ▸ **Edit shortcuts…**.
+  Close window (Alt+F4), Clipboard history (Win+V), Reopen tab (Ctrl+Shift+T), Rename (F2) and
+  Emoji (Win+.) are offered as suggestions. They're shared by all your computers.
 - **Paste from iPhone.** Copy on the phone, then paste the text into the PC a character at a time
   as Unicode — nothing to install on the PC. It's on the key strip and under ⋯ → Send, and a
   hardware ⌘V triggers it (unless ⌘ is set to send Ctrl, where ⌘V is a plain Ctrl+V).

@@ -16,6 +16,10 @@ final class KeyStripView: UIInputView {
     private let input: InputController
     private var modifierButtons: [InputController.Modifier: UIButton] = [:]
     private var bag = Set<AnyCancellable>()
+    /// My shortcuts ride at the start of the strip, ahead of Esc and Tab. Only the first few,
+    /// so the strip stays uncluttered; the rest are under ⋯ → Send.
+    private let shortcutStack = UIStackView()
+    static let maxShortcuts = 6
     var onHideKeyboard: (() -> Void)?
     /// Types the phone's clipboard into the PC (wired to `SessionController.paste`).
     var onPaste: (() -> Void)?
@@ -59,6 +63,11 @@ final class KeyStripView: UIInputView {
         items.append(.divider)
         items.append(.key("prt sc", Scancode.printScreen))
 
+        shortcutStack.axis = .horizontal
+        shortcutStack.spacing = 6
+        shortcutStack.alignment = .center
+        stack.addArrangedSubview(shortcutStack)
+
         for item in items { stack.addArrangedSubview(makeView(for: item)) }
 
         var trailing: NSLayoutXAxisAnchor = trailingAnchor
@@ -91,6 +100,31 @@ final class KeyStripView: UIInputView {
             .sink { [weak self] _ in self?.refreshModifiers() }
             .store(in: &bag)
         refreshModifiers()
+
+        // Shortcuts can be edited mid-session, so the strip follows the store.
+        rebuildShortcuts(KeyShortcutStore.shared.shortcuts)
+        KeyShortcutStore.shared.$shortcuts
+            .receive(on: RunLoop.main)
+            .sink { [weak self] list in self?.rebuildShortcuts(list) }
+            .store(in: &bag)
+    }
+
+    private func rebuildShortcuts(_ list: [KeyShortcut]) {
+        for v in shortcutStack.arrangedSubviews { v.removeFromSuperview() }
+        let shown = Array(list.prefix(Self.maxShortcuts))
+        for s in shown {
+            // The shortcut's own modifiers only: sticky latches stay as they are.
+            let b = makeButton(title: s.displayName) { [weak self] in
+                Haptics.shared.play(.down)
+                self?.input.combo(s.modifiers, s.key)
+            }
+            b.configuration?.titleLineBreakMode = .byTruncatingTail
+            b.accessibilityLabel = s.displayName == s.label ? s.label : "\(s.displayName), \(s.label)"
+            b.widthAnchor.constraint(lessThanOrEqualToConstant: 150).isActive = true
+            shortcutStack.addArrangedSubview(b)
+        }
+        if !shown.isEmpty { shortcutStack.addArrangedSubview(makeView(for: .divider)) }
+        shortcutStack.isHidden = shown.isEmpty
     }
 
     @available(*, unavailable)
