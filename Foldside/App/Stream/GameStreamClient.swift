@@ -74,8 +74,10 @@ final class GameStreamClient: @unchecked Sendable {
 
     // MARK: API
 
-    func serverInfo(https: Bool) async throws -> ServerInfo {
-        let root = try await request(https: https, "serverinfo", [], timeout: https ? 8 : 6)
+    /// `timeout` shortens the wait for a quick reachability check (the computer list); `quiet`
+    /// keeps such a check's failures out of the connection log.
+    func serverInfo(https: Bool, timeout: TimeInterval? = nil, quiet: Bool = false) async throws -> ServerInfo {
+        let root = try await request(https: https, "serverinfo", [], timeout: timeout ?? (https ? 8 : 6), quiet: quiet)
         var info = ServerInfo()
         info.hostname = root.string("hostname") ?? ""
         info.appVersion = root.string("appversion") ?? ""
@@ -234,7 +236,8 @@ final class GameStreamClient: @unchecked Sendable {
 
     // MARK: Transport
 
-    private func request(https: Bool, _ path: String, _ query: [(String, String)], timeout: TimeInterval) async throws -> XMLNode {
+    private func request(https: Bool, _ path: String, _ query: [(String, String)], timeout: TimeInterval,
+                         quiet: Bool = false) async throws -> XMLNode {
         let hostPart = host.contains(":") ? "[\(host)]" : host
         let params = [("uniqueid", Self.uniqueID), ("uuid", UUID().uuidString)] + query
         let queryString = params.map { k, v in
@@ -250,7 +253,9 @@ final class GameStreamClient: @unchecked Sendable {
         do {
             (data, response) = try await session.data(for: req)
         } catch let e as URLError {
-            ml_log_line("HTTP \(path) (\(https ? "https" : "http")): \(e.code.rawValue) \(e.localizedDescription)")
+            if !quiet {
+                ml_log_line("HTTP \(path) (\(https ? "https" : "http")): \(e.code.rawValue) \(e.localizedDescription)")
+            }
             switch e.code {
             case .cancelled, .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
                  .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .clientCertificateRejected,

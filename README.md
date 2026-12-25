@@ -98,7 +98,7 @@ problems, a connect you cancel and computers with no MAC address behave as befor
 **Wake before connecting** in Settings → Connection (on by default) turns it off.
 
 **Wake this PC** — on the "Couldn't connect" card and in each card's long-press menu — sends the
-same packet by hand. Waking is reliable on the same network as the PC; over Tailscale or the
+same packet by hand, and so does the **Wake** button that appears on a card shown as Offline. Waking is reliable on the same network as the PC; over Tailscale or the
 internet it's best-effort, since a subnet router (or Tailscale's own wake) has to forward the
 packet, and may not reach a PC that's away. Nothing is needed on the PC.
 
@@ -195,6 +195,14 @@ otherwise.
 - Sunshine's HTTP/HTTPS API (serverinfo, applist, launch, resume, cancel) on ports 47989/47984.
 - One-time **PIN pairing**. The phone's client certificate is created on first use and kept in
   the Keychain; the PC's certificate is pinned when you pair.
+- **Live status on each card.** The computer list shows whether each one is **Ready**, **In use**
+  (a session is already running, which Foldside rejoins), **Not paired** or **Offline**, so you
+  know before tapping. It checks when the list appears, on pull-to-refresh, when the app comes
+  back to the foreground and every 30 seconds while the list is on screen — never during a
+  session or in the background. The check is one unauthenticated request per computer
+  (Sunshine's serverinfo, or a bare TCP connect for Screen Sharing) capped at 3 seconds; tapping
+  a card connects as before whatever the status says. An offline computer with a MAC address
+  saved gets a **Wake** button on its card.
 - Streams Sunshine's **Desktop** app, so you mirror the console session instead of starting a new one.
   If a session is already running, Foldside rejoins it.
 - H.264 or HEVC decoded by VideoToolbox, drawn with Metal straight from the decoder's

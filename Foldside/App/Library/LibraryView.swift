@@ -11,6 +11,12 @@ struct LibraryView: View {
     @AppStorage("pointerSpeed") private var pointerSpeed = 1.0
     @State private var showSettings = false
     @State private var toast: String?
+    @StateObject private var monitor = HostStatusMonitor()
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Hosts are only checked while the list itself is what's on screen: never during a session
+    /// or behind the editor, and never in the background.
+    private var probing: Bool { active == nil && editing == nil && scenePhase == .active }
 
     var body: some View {
         NavigationStack {
@@ -67,6 +73,20 @@ struct LibraryView: View {
             .onChange(of: store.pendingConnect) { _, new in
                 if let c = new { active = c; store.pendingConnect = nil }
             }
+            // Live status: check every computer when the list appears, when the app comes back to
+            // the foreground or a session or the editor closes (each restarts this task), and
+            // every 30 seconds while the list stays on screen.
+            .task(id: probing) {
+                guard probing else { return }
+                while !Task.isCancelled {
+                    await monitor.refresh(store.connections, store: store)
+                    try? await Task.sleep(for: .seconds(30))
+                }
+            }
+            .onChange(of: store.connections.map(\.id)) { _, _ in
+                guard probing else { return }
+                Task { @MainActor in await monitor.refresh(store.connections, store: store) }
+            }
             .confirmationDialog("Delete \(confirmDelete?.displayName ?? "")?", isPresented: Binding(
                 get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }
             ), titleVisibility: .visible) {
@@ -87,6 +107,17 @@ struct LibraryView: View {
         showToast("Sent a wake signal to \(c.displayName). It may not reach a PC that's away.")
     }
 
+    /// The card's own Wake button: send the signal, then look again once the PC has had a
+    /// moment to start answering.
+    private func wakeFromCard(_ c: Connection) {
+        wake(c)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(10))
+            guard probing else { return }
+            await monitor.refresh(store.connections, store: store)
+        }
+    }
+
     private func showToast(_ message: String) {
         withAnimation { toast = message }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
@@ -98,7 +129,9 @@ struct LibraryView: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 480), spacing: 16)], spacing: 16) {
                 ForEach(store.sorted) { c in
-                    ConnectionCard(connection: c, thumbnail: store.thumbnail(for: c))
+                    ConnectionCard(connection: c, thumbnail: store.thumbnail(for: c),
+                                   status: monitor.status[c.id] ?? .unknown,
+                                   onWake: { wakeFromCard(c) })
                         .onTapGesture { active = c }
                         .contextMenu {
                             Button { isNew = false; editing = c } label: { Label("Edit", systemImage: "pencil") }
@@ -120,6 +153,10 @@ struct LibraryView: View {
                     .font(.subheadline)
             }
             .padding(.bottom, 24)
+        }
+        // Its own task, so a redraw of the list mid-pull can't cancel the check.
+        .refreshable {
+            await Task { @MainActor in await monitor.refresh(store.connections, store: store) }.value
         }
         .background(Color(.systemGroupedBackground))
     }
@@ -157,6 +194,11 @@ struct LibraryView: View {
 struct ConnectionCard: View {
     let connection: Connection
     let thumbnail: UIImage?
+    var status: HostStatus = .unknown
+    var onWake: (() -> Void)?
+
+    /// An offline computer with a MAC address saved can be woken right from its card.
+    private var canWake: Bool { status == .offline && !connection.macAddress.isEmpty && onWake != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -178,13 +220,25 @@ struct ConnectionCard: View {
             .clipped()
 
             HStack(spacing: 12) {
-                Circle().fill(connection.tint.color).frame(width: 10, height: 10)
+                // The dot is only a hint; the status is spelled out in the subtitle.
+                Circle().fill(status.color).frame(width: 10, height: 10)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(connection.displayName).font(.headline).lineLimit(1)
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityText)
                 Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                if canWake {
+                    Button("Wake") { onWake?() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .accessibilityLabel("Wake \(connection.displayName)")
+                } else {
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
             }
             .padding(14)
         }
@@ -196,12 +250,18 @@ struct ConnectionCard: View {
 
     private var subtitle: String {
         var parts: [String] = []
+        if let label = status.label { parts.append(label) }
         parts.append(connection.host)
         parts.append("\(connection.streamMode.height)p\(connection.streamMode.fps)")
         if let d = connection.lastConnected {
             parts.append(d.formatted(.relative(presentation: .named)))
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// Name first, then the status in words, then the rest of the subtitle.
+    private var accessibilityText: String {
+        "\(connection.displayName), \(subtitle)"
     }
 }
 
