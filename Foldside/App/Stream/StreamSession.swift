@@ -51,6 +51,8 @@ final class StreamSession: ObservableObject, RemoteSession {
     /// Why the last running stream ended (moonlight-common-c error; 0 = cleanly). Set before
     /// `phase` changes, so phase observers can read it.
     private(set) var lastTermination: Int32 = 0
+    /// The last connect failed before Sunshine answered at all (see `RemoteSession`).
+    private(set) var lastFailureWasUnreachable = false
     static var videoStalled: Int32 { ML_ERROR_NO_VIDEO_FRAME }
 
     /// Defaults key for the optional on-screen stats overlay (⋯ → View).
@@ -126,6 +128,7 @@ final class StreamSession: ObservableObject, RemoteSession {
         phase = .connecting
         poorConnection = false
         lastTermination = 0
+        lastFailureWasUnreachable = false
         streamID = MoonlightEngine.shared.nextID()
         let id = streamID
         task = Task { [weak self] in await self?.run(id) }
@@ -151,6 +154,8 @@ final class StreamSession: ObservableObject, RemoteSession {
     }
 
     private func run(_ id: UInt64) async {
+        // Until Sunshine has answered once, an unreachable error means the PC itself is away.
+        var serverAnswered = false
         do {
             guard let serverCert = store?.serverCertificate(for: connection.id) else {
                 phase = .needsPairing("Pair this phone with Sunshine on \(connection.displayName) first.")
@@ -174,6 +179,7 @@ final class StreamSession: ObservableObject, RemoteSession {
                 }
                 throw GameStreamError.unreachable("Can't reach Sunshine at \(ep.host). Is it running, and is Tailscale on?")
             }
+            serverAnswered = true
             guard streamID == id, !Task.isCancelled else { return }
             guard info.paired else {
                 phase = .needsPairing("Sunshine no longer recognises this phone. Pair it again.")
@@ -233,6 +239,9 @@ final class StreamSession: ObservableObject, RemoteSession {
             if case GameStreamError.notPaired = error {
                 phase = .needsPairing("Sunshine no longer recognises this phone. Pair it again.")
             } else {
+                if case GameStreamError.unreachable = error, !serverAnswered {
+                    lastFailureWasUnreachable = true
+                }
                 phase = .failed(error.localizedDescription)
             }
         }

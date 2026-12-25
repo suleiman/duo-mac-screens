@@ -223,6 +223,7 @@ struct SettingsView: View {
     @Binding var pointerSpeed: Double
     @AppStorage("autoReconnect") private var autoReconnect = true
     @AppStorage("autoReconnectTimeout") private var autoReconnectTimeout = 60.0
+    @AppStorage("wakeBeforeConnect") private var wakeBeforeConnect = true
     @AppStorage("lowPowerStreaming") private var lowPowerStreaming = true
     @AppStorage("lowPowerStreamingThreshold") private var lowPowerStreamingThreshold = 20
     @Environment(\.dismiss) private var dismiss
@@ -239,6 +240,7 @@ struct SettingsView: View {
                             Text("2 minutes").tag(120.0)
                         }
                     }
+                    Toggle("Wake before connecting", isOn: $wakeBeforeConnect)
                     Toggle("Low Power streaming", isOn: $lowPowerStreaming)
                     if lowPowerStreaming {
                         Picker("Ease off below", selection: $lowPowerStreamingThreshold) {
@@ -253,6 +255,7 @@ struct SettingsView: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("If the stream drops unexpectedly, Foldside rejoins the same desktop automatically — a few tries over this long — before showing the error. A pairing problem or a disconnect you ask for is never retried.")
+                        Text("Wake before connecting: if a computer with a MAC address saved can't be reached, Foldside sends the wake signal itself and keeps trying for up to 90 seconds.")
                         Text("Low Power streaming eases the stream down — lower bitrate, 30 fps — when the phone enters Low Power Mode or the battery falls below this level, then restores full quality once it's charging or recovered. It keeps a long session away from home from draining the battery.")
                     }
                 }

@@ -87,12 +87,20 @@ card for **Copy connect link** to grab the link and drop it onto the Home Screen
 ## Wake a sleeping PC
 
 Put the PC's MAC address in a computer's **Advanced** settings (find it on the PC with `getmac`)
-and Foldside can power it on. **Wake this PC** — on the "Couldn't connect" card and in each card's
-long-press menu — sends a Wake-on-LAN magic packet (a UDP broadcast on the current network plus a
-unicast to the saved host), so a reconnect finds a PC that's awake instead of asleep. It's reliable
-on the same network as the PC; over Tailscale or the internet it's best-effort, since a subnet
-router (or Tailscale's own wake) has to forward the packet, and may not reach a PC that's away.
-Nothing is needed on the PC.
+and Foldside can power it on. Connecting does it in one tap: if the first attempt can't reach the
+PC, Foldside sends a Wake-on-LAN magic packet (a UDP broadcast on the current network plus a
+unicast to the saved host) on its own and keeps retrying every few seconds behind a
+"Waking <name>…" card until the PC answers. After 90 seconds without an answer the "Couldn't
+connect" card appears, with a line saying the wake signal was sent and may not have arrived;
+**Cancel** stops the wait at any time. The same happens for one-tap connect links and the
+**Connect to <name>** Shortcut, so a "when I get home" automation works on a sleeping PC. Pairing
+problems, a connect you cancel and computers with no MAC address behave as before, and
+**Wake before connecting** in Settings → Connection (on by default) turns it off.
+
+**Wake this PC** — on the "Couldn't connect" card and in each card's long-press menu — sends the
+same packet by hand. Waking is reliable on the same network as the PC; over Tailscale or the
+internet it's best-effort, since a subnet router (or Tailscale's own wake) has to forward the
+packet, and may not reach a PC that's away. Nothing is needed on the PC.
 
 ## Apple Screen Sharing (VNC)
 

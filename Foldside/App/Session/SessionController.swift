@@ -337,6 +337,8 @@ final class SessionController: ObservableObject {
             store?.markConnected(connection.id)
             connectedAt = Date()
             endAutoReconnect()
+            autoWakeUsed = false
+            wakeGaveUp = false
             startInbox()
             noteBatteryEaseOffIfNeeded()
             desktopView.becomeFirstResponderIfNeeded()
@@ -350,6 +352,16 @@ final class SessionController: ObservableObject {
             // Already rejoining after a drop: this attempt failed, so back off and try again
             // (scheduleReconnect gives up once the Settings timeout passes and shows the card).
             if reconnecting {
+                scheduleReconnect()
+                break
+            }
+            // A first attempt that couldn't reach a computer with a saved MAC address: it may be
+            // asleep, so send the wake signal and keep trying behind the "Waking…" card. Once per
+            // successful connection, so "Try again" after a wake that didn't work is a plain retry.
+            if !wasRunning, !userDisconnected, !autoWakeUsed, wakeBeforeConnectEnabled,
+               session.lastFailureWasUnreachable, sendWakePacket() {
+                autoWakeUsed = true
+                waking = true
                 scheduleReconnect()
                 break
             }
@@ -396,6 +408,7 @@ final class SessionController: ObservableObject {
     func reconnect(keepingSteps: Bool = false) {
         if !keepingSteps { autoSteps = 0 }
         userDisconnected = false
+        wakeGaveUp = false
         started = true
         desktopView.resetZoom()
         session.connect()
@@ -422,29 +435,60 @@ final class SessionController: ObservableObject {
         return saved > 0 ? saved : 60
     }
 
+    /// Wake before connecting (on by default; set in Settings). When the first attempt can't reach
+    /// a computer that has a MAC address saved, Foldside sends the wake signal itself and retries
+    /// every few seconds, up to `wakeConnectTimeout`, before the "Couldn't connect" card appears.
+    private var wakeBeforeConnectEnabled: Bool {
+        UserDefaults.standard.object(forKey: "wakeBeforeConnect") as? Bool ?? true
+    }
+    private var wakeConnectTimeout: TimeInterval {
+        let saved = UserDefaults.standard.object(forKey: "wakeBeforeConnectTimeout") as? Double ?? 90
+        return saved > 0 ? saved : 90
+    }
+    /// Seconds between tries while waiting for a woken computer to start.
+    private static let wakeRetryInterval: TimeInterval = 5
+
     /// True while an automatic reconnect sequence is in progress; drives the "Reconnecting…" overlay.
+    /// Also true during a wake sequence, which runs on the same timer (see `waking`).
     @Published private(set) var reconnecting = false
+    /// True while the sequence in progress is waiting for a sleeping computer to wake, rather than
+    /// rejoining after a drop; the card reads "Waking…" instead of "Reconnecting…".
+    @Published private(set) var waking = false
+    /// The wake sequence ran out of time; the "Couldn't connect" card says the signal was sent.
+    @Published private(set) var wakeGaveUp = false
+    private var autoWakeUsed = false
     private var reconnectAttempt = 0
     private var reconnectDeadline: Date?
     private var reconnectTimer: Timer?
 
     /// Schedules the next automatic reconnect attempt, with a longer backoff each time (1, 2, 4,
-    /// 8, then 15 s), giving up once the next try would fall past the timeout.
+    /// 8, then 15 s), giving up once the next try would fall past the timeout. A wake sequence
+    /// uses a steady 5 s instead, its own timeout, and re-sends the wake signal every third try.
     private func scheduleReconnect() {
         reconnectTimer?.invalidate()
         let now = Date()
         if reconnectDeadline == nil {
-            reconnectDeadline = now.addingTimeInterval(autoReconnectTimeout)
+            reconnectDeadline = now.addingTimeInterval(waking ? wakeConnectTimeout : autoReconnectTimeout)
             reconnectAttempt = 0
         }
         reconnectAttempt += 1
-        let delay = min(Double(1 << min(reconnectAttempt - 1, 4)), 15)
+        let delay = waking ? Self.wakeRetryInterval : min(Double(1 << min(reconnectAttempt - 1, 4)), 15)
         guard let deadline = reconnectDeadline, now.addingTimeInterval(delay) <= deadline else {
+            let gaveUpWaking = waking
             endAutoReconnect()
+            if gaveUpWaking {
+                ml_log_line("Wake-on-LAN: \(connection.displayName) didn't answer in time; giving up.")
+                wakeGaveUp = true
+            }
             return
         }
         reconnecting = true
-        ml_log_line("Connection dropped. Reconnecting to \(connection.displayName) (try \(reconnectAttempt))…")
+        if waking {
+            if reconnectAttempt > 1, (reconnectAttempt - 1) % 3 == 0 { sendWakePacket() }
+            ml_log_line("Waiting for \(connection.displayName) to wake (try \(reconnectAttempt))…")
+        } else {
+            ml_log_line("Connection dropped. Reconnecting to \(connection.displayName) (try \(reconnectAttempt))…")
+        }
         reconnectTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.reconnecting, !self.userDisconnected else { return }
@@ -460,6 +504,7 @@ final class SessionController: ObservableObject {
         reconnectDeadline = nil
         reconnectAttempt = 0
         if reconnecting { reconnecting = false }
+        if waking { waking = false }
     }
 
     private func saveThumbnail() {
@@ -547,15 +592,22 @@ final class SessionController: ObservableObject {
     /// network plus a unicast to the host — to power on a sleeping PC. Reliable on the same LAN as
     /// the PC; best-effort over Tailscale or the internet, so it may not reach a PC that's away.
     func wake() {
-        let mac = connection.macAddress
-        guard WakeOnLAN.parseMAC(mac) != nil else {
+        guard sendWakePacket() else {
             showNotice("Add this PC's MAC address first: Edit ▸ Advanced.")
             return
         }
+        showNotice("Sent a wake signal to \(connection.displayName). This may not reach a PC that's away.")
+    }
+
+    /// Sends the magic packet without any notice. Returns false when no usable MAC address is saved.
+    @discardableResult
+    private func sendWakePacket() -> Bool {
+        let mac = connection.macAddress
+        guard WakeOnLAN.parseMAC(mac) != nil else { return false }
         let host = connection.endpoint.host
         ml_log_line("Wake-on-LAN: sending magic packet to \(mac)")
         Task.detached { try? WakeOnLAN.wake(mac: mac, host: host) }
-        showNotice("Sent a wake signal to \(connection.displayName). This may not reach a PC that's away.")
+        return true
     }
 
     // MARK: Screenshot

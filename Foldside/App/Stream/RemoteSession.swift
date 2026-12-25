@@ -24,6 +24,10 @@ protocol RemoteSession: AnyObject {
     var stats: StreamSession.Stats? { get }
     /// Why the last running session ended (0 = cleanly); used to decide whether to retry.
     var lastTermination: Int32 { get }
+    /// True when the last connect attempt failed because the computer couldn't be reached at all
+    /// (off, asleep, or off the network) rather than answering with an error. Set before `phase`
+    /// changes to `.failed`, so phase observers can read it; cleared by the next `connect()`.
+    var lastFailureWasUnreachable: Bool { get }
     /// Stream bitrate for the next connect (Moonlight only; a no-op elsewhere).
     var bitrateKbps: Int { get set }
     /// Called (coalesced, main thread) whenever a new frame is ready to draw.

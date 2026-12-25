@@ -28,6 +28,8 @@ final class VNCSession: ObservableObject, RemoteSession {
     @Published private(set) var poorConnection = false
     @Published private(set) var stats: StreamSession.Stats?
     private(set) var lastTermination: Int32 = 0
+    /// The last connect couldn't open a connection to the Mac at all (see `RemoteSession`).
+    private(set) var lastFailureWasUnreachable = false
 
     /// Screen Sharing has no adjustable bitrate; kept to satisfy `RemoteSession`.
     var bitrateKbps: Int {
@@ -71,6 +73,7 @@ final class VNCSession: ObservableObject, RemoteSession {
         guard !phase.isActive else { return }
         phase = .connecting
         lastTermination = 0
+        lastFailureWasUnreachable = false
         let ep = connection.screenSharingEndpoint
         let user = ScreenSharingCredentials.username(for: connection.id)
         let pass = ScreenSharingCredentials.password(for: connection.id)
@@ -111,6 +114,7 @@ final class VNCSession: ObservableObject, RemoteSession {
 
     private func fail(_ error: RFBError) {
         rfb = nil
+        if case .unreachable = error { lastFailureWasUnreachable = true }
         phase = .failed(message(for: error))
     }
 

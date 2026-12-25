@@ -89,6 +89,7 @@ struct SessionScreen: View {
     }
 
     private var lidStatus: String {
+        if controller.waking { return "Waking…" }
         if controller.reconnecting { return "Reconnecting…" }
         return switch controller.phase {
         case .connected: "Connected · open to use"
@@ -178,7 +179,8 @@ private struct PhaseOverlay: View {
             }
         case let .failed(message):
             if controller.reconnecting {
-                // A drop we're rejoining from: show "Reconnecting…" until the tries run out.
+                // A drop we're rejoining from, or a sleeping PC we're waking: show
+                // "Reconnecting…" / "Waking…" until the tries run out.
                 connectingCard
             } else {
                 StatusCard {
@@ -189,6 +191,12 @@ private struct PhaseOverlay: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 320)
+                    if controller.wakeGaveUp {
+                        Text("Foldside sent a wake signal, but \(controller.connection.displayName) didn't answer. The signal may not have arrived: it often can't reach a PC that's on another network.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 320)
+                    }
                     HStack {
                         Button("Close", action: onClose).buttonStyle(.bordered)
                         Button("Details", action: onShowLog).buttonStyle(.bordered)
@@ -205,21 +213,30 @@ private struct PhaseOverlay: View {
         }
     }
 
-    /// The connecting card, reused for an automatic reconnect — only the label changes.
+    /// The connecting card, reused for an automatic reconnect and for waking a sleeping PC —
+    /// only the label and status line change. Cancel closes the session, which stops the retries.
     private var connectingCard: some View {
-        let reconnecting = controller.reconnecting
+        let waking = controller.waking
+        let verb = waking ? "Waking" : controller.reconnecting ? "Reconnecting to" : "Connecting to"
+        let status = waking ? "Sent a wake signal. Waiting for it to start." : controller.statusText
         return StatusCard {
             ProgressView().controlSize(.large).tint(.white)
-            Text("\(reconnecting ? "Reconnecting to" : "Connecting to") \(controller.connection.displayName)…")
+            Text("\(verb) \(controller.connection.displayName)…")
                 .font(.headline)
-            if !controller.statusText.isEmpty {
-                Text(controller.statusText)
+            if !status.isEmpty {
+                Text(status)
                     .font(.subheadline).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 320)
             }
-            Button("Cancel", role: .cancel, action: onClose)
-                .buttonStyle(.bordered)
+            if waking {
+                // The wait can be long and the signal may never arrive, so Cancel stands out.
+                Button("Cancel", role: .cancel, action: onClose)
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Button("Cancel", role: .cancel, action: onClose)
+                    .buttonStyle(.bordered)
+            }
         }
     }
 }
