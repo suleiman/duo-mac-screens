@@ -27,6 +27,9 @@ final class KeySounds {
     static let enabledKey = "laptop.keySounds"
 
     var enabled: Bool { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }
+    /// Silenced while Dictate is listening, so the clicks aren't picked up by the microphone (and
+    /// the audio session it is recording with is left alone).
+    var muted = false
 
     private let engine = AVAudioEngine()
     private let format: AVAudioFormat
@@ -50,7 +53,7 @@ final class KeySounds {
     }
 
     func play(_ kind: Kind) {
-        guard enabled, let choices = buffers[kind], let buffer = choices.randomElement() else { return }
+        guard enabled, !muted, let choices = buffers[kind], let buffer = choices.randomElement() else { return }
         guard ensureRunning() else { return }
         let voice = voices[nextVoice]
         nextVoice = (nextVoice + 1) % voices.count
@@ -62,7 +65,7 @@ final class KeySounds {
 
     /// Starts the audio engine ahead of the first key press, so that press isn't delayed.
     func prepare() {
-        if enabled { _ = ensureRunning() }
+        if enabled, !muted { _ = ensureRunning() }
     }
 
     private func ensureRunning() -> Bool {

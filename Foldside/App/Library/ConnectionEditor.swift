@@ -31,6 +31,12 @@ struct ConnectionEditor: View {
 
     private var hostIsEmpty: Bool { c.host.trimmingCharacters(in: .whitespaces).isEmpty }
 
+    /// The starting modes to offer: Direct touch only for a Moonlight host that hasn't said it
+    /// doesn't take touch input.
+    private var startModes: [InputMode] {
+        InputMode.available(directTouch: c.mayOfferDirectTouch || c.defaultInputMode == .direct)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -143,14 +149,24 @@ struct ConnectionEditor: View {
                 }
                 }
 
-                Section("Touch") {
+                Section {
                     Picker("Start in", selection: $c.defaultInputMode) {
-                        ForEach(InputMode.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
+                        ForEach(startModes) { Label($0.label, systemImage: $0.symbol).tag($0) }
+                    }
+                    // Direct touch is Moonlight only: a host switched to Screen Sharing starts in Touch.
+                    .onChange(of: c.backend) { _, _ in
+                        c.defaultInputMode = c.defaultInputMode.resolved(directTouch: c.mayOfferDirectTouch)
                     }
                     Picker("Color", selection: $c.tint) {
                         ForEach(Connection.Tint.allCases) { t in
                             Label(t.rawValue.capitalized, systemImage: "circle.fill").tint(t.color).tag(t)
                         }
+                    }
+                } header: {
+                    Text("Touch")
+                } footer: {
+                    if startModes.contains(.direct) {
+                        Text("Direct touch sends your fingers to the PC as real touches, as if the phone were its touchscreen. It needs a recent Sunshine on Windows; elsewhere the session starts in Touch.")
                     }
                 }
 

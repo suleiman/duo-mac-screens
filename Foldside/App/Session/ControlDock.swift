@@ -88,10 +88,10 @@ struct ControlDock: View {
                                "Keyboard", active: controller.keyboardVisible) { controller.toggleKeyboard() }
                 }
 
-                dockButton(controller.inputMode == .trackpad ? "rectangle.and.hand.point.up.left.filled" : "hand.point.up.left.fill",
-                           controller.inputMode == .trackpad ? "Trackpad mode" : "Touch mode",
-                           active: controller.inputMode == .trackpad) {
-                    controller.inputMode = controller.inputMode == .touch ? .trackpad : .touch
+                // Touch → Trackpad → Direct touch (where the computer takes touch input).
+                dockButton(inputSymbol, controller.inputMode.label + " mode",
+                           active: controller.inputMode != .touch) {
+                    controller.cycleInputMode()
                 }
 
                 dockButton("macwindow", "Focus window", active: controller.windowFocus) {
@@ -127,6 +127,10 @@ struct ControlDock: View {
                         Button { controller.sendCombo([Scancode.lwin, Scancode.lshift], 0x1F) } label: { Label("Snip (Win+Shift+S)", systemImage: "scissors") }
                         Button { controller.paste() } label: { Label("Paste from iPhone", systemImage: "doc.on.clipboard") }
                         Button { controller.getPCClipboard() } label: { Label("Get PC clipboard", systemImage: "doc.on.clipboard.fill") }
+                        Button { controller.toggleDictation() } label: {
+                            Label(controller.dictating ? "Stop dictating" : "Dictate",
+                                  systemImage: controller.dictating ? "mic.slash" : "mic")
+                        }
                     }
                     Section("Capture") {
                         Button { controller.saveScreenshot() } label: { Label("Save screenshot", systemImage: "camera") }
@@ -150,7 +154,7 @@ struct ControlDock: View {
                         }
                         .onChange(of: pointerSize) { _, _ in controller.desktopView.updateCursorLayer() }
                         Picker("Input", selection: $controller.inputMode) {
-                            ForEach(InputMode.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
+                            ForEach(controller.availableInputModes) { Label($0.label, systemImage: $0.symbol).tag($0) }
                         }
                         Toggle(isOn: $streamStats) { Label("Stream stats", systemImage: "chart.xyaxis.line") }
                         Button { controller.resetZoom() } label: { Label("Fit to screen", systemImage: "arrow.down.right.and.arrow.up.left") }
@@ -177,6 +181,14 @@ struct ControlDock: View {
             .background(.ultraThinMaterial, in: Capsule())
             .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
             .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+        }
+    }
+
+    private var inputSymbol: String {
+        switch controller.inputMode {
+        case .touch: "hand.point.up.left.fill"
+        case .trackpad: "rectangle.and.hand.point.up.left.filled"
+        case .direct: "hand.draw.fill"
         }
     }
 

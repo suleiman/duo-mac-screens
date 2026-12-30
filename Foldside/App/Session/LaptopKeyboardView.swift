@@ -15,6 +15,8 @@ import UIKit
 /// - Autocorrect: a mistyped word is fixed when you type a space or punctuation after it,
 ///   using which keys you actually touched. The bar then offers the original to undo it.
 /// - The bar suggests words as you type; tap one to use it.
+/// - Dictate: tap the mic at the end of the bar and speak. The bar shows what is being heard,
+///   and each finished phrase is typed into the PC. Tap the mic again, or any key, to stop.
 @MainActor
 final class LaptopKeyboardView: UIView {
     enum Action: Equatable {
@@ -51,7 +53,9 @@ final class LaptopKeyboardView: UIView {
     /// 15 key units wide; a 0.8-unit suggestion row, a small gap, then five rows of keys.
     static let boardSize = CGSize(width: 15, height: 5.95)
     /// Where the suggestion bar sits, in key units.
-    private static let suggestionFrame = CGRect(x: 1.1, y: 0, width: 12.8, height: 0.8)
+    private static let suggestionFrame = CGRect(x: 1.1, y: 0, width: 11.8, height: 0.8)
+    /// The Dictate button, between the suggestion bar and the volume knob.
+    private static let micFrame = CGRect(x: 13, y: 0, width: 0.9, height: 0.8)
 
     /// Height that suits a given width: keys a little taller than wide, like the iPhone's.
     static func preferredHeight(forWidth width: CGFloat) -> CGFloat {
@@ -61,6 +65,10 @@ final class LaptopKeyboardView: UIView {
     var skin: Skin { didSet { if skin != oldValue { applySkin() } } }
 
     private unowned let input: InputController
+    private let dictation: Dictation
+    /// Starts or stops Dictate (the mic button).
+    var onDictate: (() -> Void)?
+    private let micButton = UIButton(type: .custom)
     private var caps: [KeyCapView] = []
     private var touchCell: [ObjectIdentifier: Int] = [:]
     private var touchScancode: [ObjectIdentifier: UInt32] = [:]
@@ -107,9 +115,10 @@ final class LaptopKeyboardView: UIView {
 
     private var autocorrectOn: Bool { UserDefaults.standard.object(forKey: Self.autocorrectKey) as? Bool ?? true }
 
-    init(input: InputController, skin: Skin) {
+    init(input: InputController, skin: Skin, dictation: Dictation) {
         self.input = input
         self.skin = skin
+        self.dictation = dictation
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         layer.cornerRadius = 12
@@ -130,10 +139,29 @@ final class LaptopKeyboardView: UIView {
         layer.addSublayer(trail)
         bar.onTap = { [weak self] index in self?.suggestionTapped(index) }
         addSubview(bar)
+        micButton.setImage(UIImage(systemName: "mic.fill",
+                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
+                           for: .normal)
+        micButton.layer.cornerRadius = 8
+        micButton.layer.cornerCurve = .continuous
+        micButton.accessibilityLabel = "Dictate"
+        micButton.addTarget(self, action: #selector(micTapped), for: .touchUpInside)
+        addSubview(micButton)
         applySkin()
         input.$latches
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.refreshLatches() }
+            .store(in: &bag)
+        // Both arrive just before the value changes, so each handler is given the new value.
+        dictation.$isListening
+            .removeDuplicates()
+            .sink { [weak self] listening in self?.dictationChanged(listening: listening) }
+            .store(in: &bag)
+        dictation.$partial
+            .sink { [weak self] text in
+                guard let self, self.listening else { return }
+                self.bar.showTranscript(text)
+            }
             .store(in: &bag)
     }
 
@@ -163,6 +191,9 @@ final class LaptopKeyboardView: UIView {
         let s = Self.suggestionFrame
         bar.frame = CGRect(x: area.minX + s.minX * unitW, y: area.minY + s.minY * unitH,
                            width: s.width * unitW - gap, height: s.height * unitH - gap)
+        let m = Self.micFrame
+        micButton.frame = CGRect(x: area.minX + m.minX * unitW, y: area.minY + m.minY * unitH,
+                                 width: m.width * unitW - gap, height: m.height * unitH - gap)
         unitWidth = unitW
         decoder.centers = centers
         decoder.keyWidth = unitW
@@ -179,8 +210,41 @@ final class LaptopKeyboardView: UIView {
         layer.borderColor = p.caseEdge.cgColor
         trail.strokeColor = p.latched.withAlphaComponent(0.75).cgColor
         bar.apply(p)
+        refreshMic()
         for cap in caps { cap.apply(p) }
         refreshLatches()
+    }
+
+    // MARK: Dictate
+
+    /// Whether Dictate is listening, as last reported (the bar shows the transcript meanwhile).
+    private var listening = false
+
+    @objc private func micTapped() {
+        onDictate?()
+    }
+
+    private func dictationChanged(listening: Bool) {
+        guard listening != self.listening else { return }
+        self.listening = listening
+        refreshMic()
+        if listening {
+            // Dictated text follows whatever was typed: finish the word in progress first.
+            commitPendingSpace()
+            undoable = nil
+            resetWord()
+            bar.showTranscript("")
+        } else {
+            bar.showTranscript(nil)
+        }
+    }
+
+    /// The mic is drawn like the bar it sits beside, and filled in while listening.
+    private func refreshMic() {
+        let p = skin.palette
+        micButton.backgroundColor = listening ? p.latched : p.keySide
+        micButton.tintColor = listening ? p.key : p.legend
+        micButton.accessibilityValue = listening ? "Listening" : nil
     }
 
     private func refreshLatches() {
@@ -215,6 +279,8 @@ final class LaptopKeyboardView: UIView {
             guard let i = cellIndex(at: point) else { continue }
             let id = ObjectIdentifier(touch)
             let def = caps[i].def
+            // Typing takes over from Dictate; what was heard so far is typed first.
+            if listening, def.action != .knob { dictation.stop() }
             if def.action == .knob {
                 guard knobTouch == nil else { continue }
                 knobTouch = id
@@ -414,6 +480,8 @@ final class LaptopKeyboardView: UIView {
     }
 
     private func refreshSuggestions() {
+        // The bar is showing what Dictate hears.
+        guard !listening else { return }
         guard !currentWord.isEmpty else {
             bar.clear()
             return
@@ -624,6 +692,8 @@ final class LaptopKeyboardView: UIView {
         undoable = nil
         pendingSpace = false
         resetWord()
+        // The keyboard is going away (layout switch, session closed): stop listening too.
+        if listening { dictation.stop() }
     }
 
     // MARK: Key map (US layout)
@@ -715,6 +785,10 @@ private final class SuggestionBar: UIView {
     private var buttons: [UIButton] = []
     private var dividers: [UIView] = []
     private var palette: SkinPalette?
+    /// What Dictate is hearing, shown in place of the suggestions while it listens.
+    private let transcript = UILabel()
+    private var items: [Item] = []
+    private var showingTranscript = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -735,6 +809,12 @@ private final class SuggestionBar: UIView {
             addSubview(d)
             dividers.append(d)
         }
+        transcript.font = .systemFont(ofSize: 15, weight: .regular)
+        transcript.textAlignment = .center
+        // A long phrase keeps its latest words in view.
+        transcript.lineBreakMode = .byTruncatingHead
+        transcript.isHidden = true
+        addSubview(transcript)
         clear()
     }
 
@@ -750,15 +830,39 @@ private final class SuggestionBar: UIView {
         for (i, d) in dividers.enumerated() {
             d.frame = CGRect(x: CGFloat(i + 1) * w - 0.5, y: bounds.height * 0.25, width: 1, height: bounds.height * 0.5)
         }
+        transcript.frame = bounds.insetBy(dx: 10, dy: 0)
     }
 
     func apply(_ p: SkinPalette) {
         palette = p
         backgroundColor = p.keySide
         for d in dividers { d.backgroundColor = p.legendDim.withAlphaComponent(0.35) }
+        refreshTranscript()
+        show(items)
+    }
+
+    /// Shows the words being dictated instead of suggestions ("" while nothing has been heard
+    /// yet); `nil` goes back to the suggestions.
+    func showTranscript(_ text: String?) {
+        showingTranscript = text != nil
+        transcript.text = (text ?? "").isEmpty ? "Listening…" : text
+        refreshTranscript()
+        show(items)
+    }
+
+    private func refreshTranscript() {
+        transcript.isHidden = !showingTranscript
+        let heard = transcript.text != "Listening…"
+        transcript.textColor = heard ? (palette?.legend ?? .white) : (palette?.legendDim ?? .lightGray)
     }
 
     func show(_ items: [Item]) {
+        self.items = items
+        guard !showingTranscript else {
+            for b in buttons { b.isHidden = true }
+            for d in dividers { d.isHidden = true }
+            return
+        }
         let p = palette
         for (i, b) in buttons.enumerated() {
             if i < items.count {
@@ -932,10 +1036,15 @@ private final class KeyCapView: UIView {
 }
 
 struct LaptopKeyboardRepresentable: UIViewRepresentable {
-    let input: InputController
+    let controller: SessionController
     let skin: Skin
 
-    func makeUIView(context: Context) -> LaptopKeyboardView { LaptopKeyboardView(input: input, skin: skin) }
+    func makeUIView(context: Context) -> LaptopKeyboardView {
+        let view = LaptopKeyboardView(input: controller.input, skin: skin, dictation: controller.dictation)
+        let owner = controller
+        view.onDictate = { [weak owner] in owner?.toggleDictation() }
+        return view
+    }
 
     func updateUIView(_ uiView: LaptopKeyboardView, context: Context) {
         if uiView.skin != skin { uiView.skin = skin }

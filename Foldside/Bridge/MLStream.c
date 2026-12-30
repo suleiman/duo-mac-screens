@@ -478,6 +478,7 @@ static AudioUnit g_aunit = NULL;
 static int g_audio_spf = 240;
 static bool g_audio_ok = false;
 static bool g_audio_warned = false;
+static _Atomic bool g_audio_muted; // set from the app, read on the render thread
 
 static const OSStatus kOpusFeedDone = 'fdon';
 
@@ -554,8 +555,15 @@ static OSStatus audio_render(void* ref, AudioUnitRenderActionFlags* flags, const
 		g_primed = false; // ran dry: buffer a little again before resuming
 	}
 	atomic_store_explicit(&g_ring_r, r + n, memory_order_release);
+	if (atomic_load_explicit(&g_audio_muted, memory_order_relaxed)) {
+		// Keep draining the ring so the sound is still in step when it comes back.
+		memset(out, 0, nframes * AUDIO_CH * sizeof(int16_t));
+		*flags |= kAudioUnitRenderAction_OutputIsSilence;
+	}
 	return noErr;
 }
+
+void ml_audio_set_muted(bool muted) { atomic_store_explicit(&g_audio_muted, muted, memory_order_relaxed); }
 
 static void audio_teardown(void) {
 	if (g_aunit) {

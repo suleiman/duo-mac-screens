@@ -83,6 +83,9 @@ launches straight into that saved PC instead of the computer list. Each PC also 
 Shortcuts and Spotlight as a **Connect to <name>** action, so an automation ("when I get home,
 connect to my PC") or a Home Screen shortcut can reconnect in one tap. Long-press a computer's
 card for **Copy connect link** to grab the link and drop it onto the Home Screen through Shortcuts.
+Or skip the setup: long-press the Foldside icon on the Home Screen for **Connect to <name>** on
+your four most recently used computers, which follows the list as you add, rename, delete and
+connect.
 
 ## Wake a sleeping PC
 
@@ -93,7 +96,8 @@ unicast to the saved host) on its own and keeps retrying every few seconds behin
 "Waking <name>…" card until the PC answers. After 90 seconds without an answer the "Couldn't
 connect" card appears, with a line saying the wake signal was sent and may not have arrived;
 **Cancel** stops the wait at any time. The same happens for one-tap connect links and the
-**Connect to <name>** Shortcut, so a "when I get home" automation works on a sleeping PC. Pairing
+**Connect to <name>** Shortcut and the app icon's long-press menu, so a "when I get home"
+automation works on a sleeping PC. Pairing
 problems, a connect you cancel and computers with no MAC address behave as before, and
 **Wake before connecting** in Settings → Connection (on by default) turns it off.
 
@@ -116,8 +120,8 @@ Screen Sharing signs in with a **macOS account name and password** using Apple's
 authentication (RFB security type 30). The credentials are kept only in the iPhone's Keychain —
 never in the saved library, prefs, logs, crash reports or analytics. Turn the feature on first on
 the Mac: System Settings ▸ General ▸ Sharing ▸ Screen Sharing. The same input, pinch-zoom, laptop
-layout, trackpad and on-screen keyboard all work; the Win key maps to the Mac's **Command** and
-Alt to **Option**. Moonlight behaves exactly as before.
+layout, trackpad and on-screen keyboard all work (Direct touch is Moonlight only); the Win key
+maps to the Mac's **Command** and Alt to **Option**. Moonlight behaves exactly as before.
 
 **Limits.** Screen Sharing shares the physical console (and reaches the login window). It can't
 start the separate *log in as yourself* virtual session that Apple's own Screen Sharing app
@@ -146,6 +150,14 @@ otherwise.
   ranked by how well the path matches). A space goes in before the next word, Backspace right
   after removes the whole word, and the suggestion bar offers other guesses.
   Hold a letter to repeat it; swiping is off while Ctrl, Alt, Win or Fn is latched.
+- **Dictate.** Tap the mic at the end of the suggestion bar and speak: the bar shows what is being
+  heard, and each phrase is typed into the PC as Unicode text when you pause, so nothing has to be
+  erased when the recogniser changes its mind. Tap the mic again, press a key, or stay quiet for a
+  few seconds to stop. Recognition runs on the phone and nothing is sent anywhere; it follows the
+  phone's language, and says so when that language has no on-device recognition instead of using
+  a server. iOS asks for the microphone and Speech Recognition the first time. The PC's sound
+  carries on in headphones and pauses on the phone's own speaker while listening, so it isn't
+  typed back. In full-screen layout it's under ⋯ → Send ▸ **Dictate**.
 - **Key sounds.** A mechanical click and thock on every key, synthesized in the app (no sound
   files); deeper with stabilizer rattle on the space bar. Plays even with the silent switch on;
   turn it off under ⋯ → Key sounds.
@@ -169,8 +181,16 @@ otherwise.
 **Touch input**
 - **Touch mode:** tap to click, long-press to right-click, drag to drag.
 - **Trackpad mode:** slide to move the PC's pointer, with acceleration; hold then slide to drag.
-- Two-finger tap right-clicks. Two-finger drag scrolls (natural direction, high-resolution wheel).
-  Three-finger drag pans when zoomed. Three-finger tap toggles the keyboard.
+- **Direct touch mode:** your fingers reach Windows as real touches, as if the phone were the PC's
+  touchscreen: flick a page with one finger, pinch a photo or a map inside the PC's app, and get
+  Windows' touch keyboard and touch-sized menus. One and two fingers go to the PC, so Foldside's
+  own pinch-zoom is off in this mode (Fit to screen in the dock still resets it); three fingers
+  stay with Foldside. The dock's input button steps through Touch → Trackpad → Direct touch, and
+  it can be a computer's starting mode. It needs Moonlight to a recent Sunshine on Windows, which
+  reports touch support; other computers don't show the mode and start in Touch.
+- In Touch and Trackpad modes, two-finger tap right-clicks and two-finger drag scrolls (natural
+  direction, high-resolution wheel). In every mode, three-finger drag pans when zoomed and
+  three-finger tap toggles the keyboard.
 - **Key strip** above the keyboard: Esc, Tab, a Paste key that types the iPhone's clipboard into
   the PC, sticky Ctrl/Alt/Shift/Win, arrows with auto-repeat, Del/Home/End/PgUp/PgDn and F1–F12.
   Typed text is sent as Unicode.

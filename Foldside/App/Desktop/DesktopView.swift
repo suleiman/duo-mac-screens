@@ -16,7 +16,19 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
         }
     }
     let input: InputController
-    var inputMode: InputMode = .touch { didSet { updateCursorLayer() } }
+    var inputMode: InputMode = .touch {
+        didSet {
+            guard inputMode != oldValue else { return }
+            // Direct touch sends one and two fingers to the PC, so the gestures that would turn
+            // them into a mouse (or a local zoom) are off; three-finger gestures stay.
+            let direct = inputMode == .direct
+            for g in [tap1, tap2, doubleTap2, pan1, pan2, pinch, longPress] as [UIGestureRecognizer] {
+                g.isEnabled = !direct
+            }
+            if oldValue == .direct { cancelDirectTouches() }
+            updateCursorLayer()
+        }
+    }
     /// Trackpad speed multiplier (1 = default).
     var pointerSpeed: CGFloat = 1
     /// Command (⌘) on a hardware keyboard sends the Windows key (default) or Ctrl.
@@ -52,6 +64,16 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
     private var lastTap: (time: TimeInterval, remote: CGPoint, view: CGPoint)?
     private var pointerButtonsDown: UIEvent.ButtonMask = []
     private var repeatTimer: Timer?
+
+    // Direct touch bookkeeping
+    /// Fingers on the glass, whether or not they are being sent.
+    private var directFingers = Set<ObjectIdentifier>()
+    /// The contact id each finger was sent to the PC with.
+    private var directContacts: [ObjectIdentifier: UInt32] = [:]
+    /// A third finger landed: the gesture is local until every finger has lifted.
+    private var directLocalGesture = false
+    /// A single finger that hasn't moved, which may turn out to be a tap (for Focus window).
+    private var directTap: (finger: ObjectIdentifier, start: CGPoint, time: TimeInterval, outsideFocus: Bool)?
 
     // MARK: Init
 
@@ -276,8 +298,13 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
     }
 
     func viewToRemote(_ p: CGPoint) -> CGPoint {
-        let r = displayRect
-        guard r.width > 0 else { return .zero }
+        Self.remotePoint(p, displayRect: displayRect, desktopSize: desktopSize)
+    }
+
+    /// A point in the view as remote framebuffer pixels, given where the desktop is drawn.
+    /// Points outside the picture land on its nearest edge.
+    static func remotePoint(_ p: CGPoint, displayRect r: CGRect, desktopSize: CGSize) -> CGPoint {
+        guard r.width > 0, r.height > 0 else { return .zero }
         let x = (p.x - r.minX) / r.width * desktopSize.width
         let y = (p.y - r.minY) / r.height * desktopSize.height
         return CGPoint(x: min(max(x, 0), desktopSize.width - 1), y: min(max(y, 0), desktopSize.height - 1))
@@ -358,7 +385,8 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
     }
 
     func updateCursorLayer() {
-        guard let session, desktopSize != .zero else { cursorLayer.isHidden = true; return }
+        // Direct touch has no pointer of its own to draw: Windows hides its pointer for touch.
+        guard let session, desktopSize != .zero, inputMode != .direct else { cursorLayer.isHidden = true; return }
         let image: CGImage
         var hotspot = CGPoint.zero
         var pixelSize: CGSize
@@ -454,6 +482,10 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
         pan2.minimumNumberOfTouches = 2
         pan2.maximumNumberOfTouches = 2
         pan3.minimumNumberOfTouches = 3
+        // Lifts reach the view straight away, so a finger sent to the PC in Direct touch mode
+        // comes up when it does rather than once these have decided it wasn't theirs.
+        tap3.delaysTouchesEnded = false
+        pan3.delaysTouchesEnded = false
         longPress.minimumPressDuration = 0.45
         longPress.allowableMovement = 12
 
@@ -502,6 +534,8 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
             input.withModifiers { session?.click(.left, at: cursorRemote) }
             ripple(at: remoteToView(cursorRemote), radius: 12)
             onClick?(cursorRemote)
+        case .direct:
+            break // fingers go to the PC as touches (see Direct touch below)
         }
         updateCursorLayer()
     }
@@ -586,6 +620,13 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
                     trackpadDragLocked = false
                 }
             default: break
+            }
+        case .direct:
+            // The mode changed in the middle of a drag: let go of the button.
+            if dragActive || trackpadDragLocked {
+                session.button(.left, down: false, at: cursorRemote)
+                dragActive = false
+                trackpadDragLocked = false
             }
         }
         updateCursorLayer()
@@ -720,6 +761,7 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         handlePointerButtons(touches, event: event)
+        directTouchesBegan(touches)
         super.touchesBegan(touches, with: event)
     }
 
@@ -729,17 +771,114 @@ final class DesktopView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoin
             session.move(to: cursorRemote)
             updateCursorLayer()
         }
+        directTouchesMoved(touches)
         super.touchesMoved(touches, with: event)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         handlePointerButtons(touches, event: event)
+        directTouchesFinished(touches, cancelled: false)
         super.touchesEnded(touches, with: event)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         handlePointerButtons(touches, event: event)
+        directTouchesFinished(touches, cancelled: true)
         super.touchesCancelled(touches, with: event)
+    }
+
+    // MARK: Direct touch
+    // Each finger is sent to the PC as a touch contact, so Windows behaves as if the phone were
+    // its touchscreen: one finger flick-scrolls, two pinch inside the PC's app. The mouse
+    // gestures are switched off in this mode (see `inputMode`), so nothing is sent twice. Three
+    // fingers stay local: when the third lands, the contacts already sent are taken back.
+
+    /// Contact ids are small and reused, as a touchscreen's are.
+    private func freeDirectContactID() -> UInt32 {
+        let used = Set(directContacts.values)
+        var id: UInt32 = 0
+        while used.contains(id) { id += 1 }
+        return id
+    }
+
+    private func directTouchesBegan(_ touches: Set<UITouch>) {
+        let fingers = touches.filter { $0.type == .direct }
+        guard inputMode == .direct, !fingers.isEmpty else { return }
+        becomeFirstResponderIfNeeded()
+        // A finger added while three are already panning the view belongs to that pan.
+        if pan3.state == .began || pan3.state == .changed { return }
+        let alone = directFingers.isEmpty && fingers.count == 1
+        for t in fingers { directFingers.insert(ObjectIdentifier(t)) }
+        if directFingers.count >= 3 {
+            if !directLocalGesture {
+                directLocalGesture = true
+                directTap = nil
+                directContacts.removeAll()
+                session?.cancelTouches()
+            }
+            return
+        }
+        guard !directLocalGesture, let session else { return }
+        directTap = nil
+        if alone, let t = fingers.first {
+            let loc = t.location(in: self)
+            // With a window focused, a tap on the darkened area around it shows the whole desktop
+            // again and isn't sent to the PC, as in Touch mode.
+            let outside = focusRect.map { !$0.insetBy(dx: -6, dy: -6).contains(viewToRemote(loc)) } ?? false
+            directTap = (ObjectIdentifier(t), loc, CACurrentMediaTime(), outside)
+            if outside { return }
+        }
+        for t in fingers {
+            let id = freeDirectContactID()
+            directContacts[ObjectIdentifier(t)] = id
+            let remote = viewToRemote(t.location(in: self))
+            cursorRemote = remote
+            session.touch(.down, id: id, at: remote, pressure: 0)
+        }
+    }
+
+    private func directTouchesMoved(_ touches: Set<UITouch>) {
+        guard inputMode == .direct, !directFingers.isEmpty else { return }
+        for t in touches {
+            let finger = ObjectIdentifier(t)
+            let loc = t.location(in: self)
+            if let tap = directTap, tap.finger == finger, hypot(loc.x - tap.start.x, loc.y - tap.start.y) > 12 {
+                // Too far to be a tap. One that began on the darkened area does nothing.
+                directTap = nil
+            }
+            guard let id = directContacts[finger] else { continue }
+            let remote = viewToRemote(loc)
+            cursorRemote = remote
+            session?.touch(.move, id: id, at: remote, pressure: 0)
+        }
+    }
+
+    private func directTouchesFinished(_ touches: Set<UITouch>, cancelled: Bool) {
+        guard !directFingers.isEmpty else { return }
+        for t in touches {
+            let finger = ObjectIdentifier(t)
+            guard directFingers.remove(finger) != nil else { continue }
+            let tap = directTap?.finger == finger ? directTap : nil
+            if tap != nil { directTap = nil }
+            if let id = directContacts.removeValue(forKey: finger) {
+                let remote = viewToRemote(t.location(in: self))
+                session?.touch(cancelled ? .cancel : .up, id: id, at: remote, pressure: 0)
+                // A quick tap also counts as a click for Focus window.
+                if let tap, !cancelled, CACurrentMediaTime() - tap.time < 0.5 { onClick?(remote) }
+            } else if let tap, tap.outsideFocus, !cancelled, CACurrentMediaTime() - tap.time < 0.5 {
+                onTapOutsideFocus?()
+            }
+        }
+        if directFingers.isEmpty { directLocalGesture = false }
+    }
+
+    /// Takes back every contact sent to the PC (the mode changed while fingers were down).
+    private func cancelDirectTouches() {
+        if !directContacts.isEmpty { session?.cancelTouches() }
+        directContacts.removeAll()
+        directFingers.removeAll()
+        directTap = nil
+        directLocalGesture = false
     }
 
     private func handlePointerButtons(_ touches: Set<UITouch>, event: UIEvent?) {

@@ -143,7 +143,56 @@ enum InputMode: String, Codable, CaseIterable, Identifiable {
     case touch
     /// Screen is a laptop trackpad driving the PC's pointer.
     case trackpad
+    /// Fingers are sent to the PC as real touch contacts, as if the phone were its touchscreen.
+    /// Only where the host accepts them (Sunshine on Windows); see `available(directTouch:)`.
+    case direct
     var id: String { rawValue }
-    var label: String { self == .touch ? "Touch" : "Trackpad" }
-    var symbol: String { self == .touch ? "hand.point.up.left" : "rectangle.and.hand.point.up.left" }
+    var label: String {
+        switch self {
+        case .touch: "Touch"
+        case .trackpad: "Trackpad"
+        case .direct: "Direct touch"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .touch: "hand.point.up.left"
+        case .trackpad: "rectangle.and.hand.point.up.left"
+        case .direct: "hand.draw"
+        }
+    }
+
+    /// The modes to offer: Direct touch only where the host takes real touch input.
+    static func available(directTouch: Bool) -> [InputMode] {
+        allCases.filter { $0 != .direct || directTouch }
+    }
+
+    /// This mode, or Touch when it is Direct touch and the host can't take it.
+    func resolved(directTouch: Bool) -> InputMode {
+        self == .direct && !directTouch ? .touch : self
+    }
+
+    /// The mode after this one among `modes` (the dock's input button cycles through them).
+    func next(in modes: [InputMode]) -> InputMode {
+        guard let i = modes.firstIndex(of: self) else { return modes.first ?? .touch }
+        return modes[(i + 1) % modes.count]
+    }
+}
+
+extension Connection {
+    private static func directTouchKey(_ id: UUID) -> String { "directTouch.host." + id.uuidString }
+
+    /// Whether Direct touch can be offered as this computer's starting mode: Moonlight only, and
+    /// not once the computer has said it doesn't take touch input (remembered from the last
+    /// session). A computer that hasn't been connected to yet gets the benefit of the doubt; the
+    /// session falls back to Touch if it turns out not to support it.
+    var mayOfferDirectTouch: Bool {
+        guard RemoteCapability.resolvedBackend(for: backend) == .moonlight else { return false }
+        return UserDefaults.standard.object(forKey: Self.directTouchKey(id)) as? Bool ?? true
+    }
+
+    /// Records whether this computer reported touch support when a session started.
+    static func rememberDirectTouch(_ supported: Bool, for id: UUID) {
+        UserDefaults.standard.set(supported, forKey: directTouchKey(id))
+    }
 }

@@ -63,6 +63,29 @@ struct SessionScreen: View {
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: controller.notice)
+            .overlay(alignment: .bottom) {
+                // Full screen has no suggestion bar, so what Dictate hears is shown here.
+                // Tap it to stop.
+                if controller.dictating, !laptop {
+                    Button { controller.toggleDictation() } label: {
+                        Label(controller.dictationText.isEmpty ? "Listening…" : controller.dictationText,
+                              systemImage: "mic.fill")
+                            .font(.footnote.weight(.semibold))
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .environment(\.colorScheme, .dark)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white)
+                    .padding(.bottom, 84)
+                    .padding(.horizontal, 20)
+                    .transition(.opacity)
+                    .accessibilityLabel("Stop dictating")
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: controller.dictating)
             .overlay {
                 // A closed Duo shows the back of the lid; the session carries on underneath.
                 if controller.posture == .cover {
@@ -309,11 +332,23 @@ struct GestureHelpView: View {
                     help("hand.tap", "Tap", "Left click at the pointer")
                     help("hand.point.up.left", "Hold, then slide", "Drag")
                 }
-                Section("Everywhere") {
+                Section {
+                    help("hand.tap", "Tap, hold, drag", "Windows gets a real touch, as on a touchscreen PC")
+                    help("arrow.up.and.down", "Flick with one finger", "Scroll the page")
+                    help("arrow.up.left.and.arrow.down.right", "Pinch", "Zoom inside the PC's app (photos, maps)")
+                    help("arrow.down.right.and.arrow.up.left", "Fit to screen", "Foldside's own zoom is reset from the dock; pinch belongs to the PC here")
+                } header: {
+                    Text("Direct touch mode — the phone is the PC's touchscreen")
+                } footer: {
+                    Text("Offered when the PC runs a recent Sunshine on Windows. The dock's input button steps through Touch, Trackpad and Direct touch.")
+                }
+                Section("Touch and Trackpad modes") {
                     help("hand.tap", "Two-finger tap", "Right click")
                     help("arrow.up.and.down", "Two-finger drag", "Scroll")
                     help("arrow.up.left.and.arrow.down.right", "Pinch", "Zoom in and out")
                     help("hand.tap", "Two-finger double tap", "Zoom to 2× / back to fit")
+                }
+                Section("Everywhere") {
                     help("arrow.up.and.down.and.arrow.left.and.right", "Three-finger drag", "Move around when zoomed")
                     help("keyboard", "Three-finger tap", "Show or hide the keyboard")
                 }

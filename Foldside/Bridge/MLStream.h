@@ -84,6 +84,10 @@ CVPixelBufferRef ml_copy_frame(uint64_t* generation) CF_RETURNS_RETAINED;
 /// stream is up). Reads lock-free counters; RTT comes from moonlight-common-c.
 void ml_stats(MLStreamStats* out);
 
+/// Silences the PC's sound on this phone without stopping it (the stream keeps decoding, so it
+/// stays in step with the picture). Used while Dictate is listening through the phone's speaker.
+void ml_audio_set_muted(bool muted);
+
 /// True if this device can decode HEVC in hardware.
 bool ml_hevc_supported(void);
 

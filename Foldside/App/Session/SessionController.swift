@@ -63,6 +63,14 @@ final class SessionController: ObservableObject {
     }()
 
     @Published var inputMode: InputMode { didSet { desktopView.inputMode = inputMode } }
+    /// The computer takes real touch input (known once the session is running), so Direct touch
+    /// is offered next to Touch and Trackpad.
+    @Published private(set) var directTouchAvailable = false
+    /// Speech typed into the PC (the mic on the laptop keyboard, or ⋯ → Send ▸ Dictate).
+    let dictation: Dictation
+    // Republished from `dictation`, so the session's views only observe the controller.
+    @Published private(set) var dictating = false
+    @Published private(set) var dictationText = ""
     @Published private(set) var layout: SessionLayout = .full
     @Published private(set) var keyboardVisible = false
     @Published private(set) var posture: Posture = .folded
@@ -105,6 +113,7 @@ final class SessionController: ObservableObject {
         let input = InputController()
         self.input = input
         desktopView = DesktopView(input: input)
+        dictation = Dictation()
         // — all stored properties initialized; self is usable from here —
         input.session = session
         desktopView.session = session
@@ -148,6 +157,94 @@ final class SessionController: ObservableObject {
             .sink { [weak self] stats in self?.stats = stats }
             .store(in: &bag)
         setUpBatteryMonitor()
+        setUpDictation()
+    }
+
+    // MARK: Input mode
+
+    /// The input modes to offer for this session. Direct touch is only there when the computer
+    /// takes touch input (or while it is the saved starting mode and that isn't known yet).
+    var availableInputModes: [InputMode] {
+        InputMode.available(directTouch: directTouchAvailable || inputMode == .direct)
+    }
+
+    /// The dock's input button: on to the next available mode.
+    func cycleInputMode() {
+        inputMode = inputMode.next(in: availableInputModes)
+    }
+
+    /// Called once the session is running, when the computer has said whether it takes touch
+    /// input. A computer that doesn't (an older Sunshine, a Mac, Screen Sharing) never shows
+    /// Direct touch, and a saved starting mode of Direct touch falls back to Touch.
+    private func directTouchSupportKnown() {
+        let supported = session.supportsDirectTouch
+        directTouchAvailable = supported
+        if session is StreamSession { Connection.rememberDirectTouch(supported, for: connection.id) }
+        if inputMode != inputMode.resolved(directTouch: supported) {
+            inputMode = inputMode.resolved(directTouch: supported)
+            showNotice("Direct touch isn't available on this computer. Using Touch instead.")
+        }
+    }
+
+    // MARK: Dictate
+
+    private var dictationQueue: [String] = []
+    private var dictationTask: Task<Void, Never>?
+
+    private func setUpDictation() {
+        dictation.onCommit = { [weak self] text in self?.typeDictated(text) }
+        dictation.onNotice = { [weak self] text in self?.showNotice(text) }
+        dictation.$isListening
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] listening in
+                self?.dictating = listening
+                Haptics.shared.play(listening ? .latch : .up)
+            }
+            .store(in: &bag)
+        dictation.$partial
+            .sink { [weak self] text in self?.dictationText = text }
+            .store(in: &bag)
+    }
+
+    /// Starts or stops listening. Each finished phrase is typed into the PC as Unicode text.
+    func toggleDictation() {
+        if !dictating, session.phase != .connected { return }
+        dictation.toggle()
+    }
+
+    /// Types a dictated phrase and a space after it, in the same paced pieces a paste uses.
+    private func typeDictated(_ text: String) {
+        let pieces = Self.typingChunks(text + " ")
+        // A short phrase with nothing waiting goes out at once, so a key pressed right after
+        // (which stops the dictation) can't overtake it.
+        if dictationTask == nil, pieces.count == 1 {
+            session.type(pieces[0])
+            return
+        }
+        dictationQueue += pieces
+        guard dictationTask == nil else { return }
+        dictationTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.session.phase == .connected, !self.dictationQueue.isEmpty else { break }
+                self.session.type(self.dictationQueue.removeFirst())
+                if !self.dictationQueue.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+            }
+            self?.dictationQueue.removeAll()
+            self?.dictationTask = nil
+        }
+    }
+
+    /// Breaks text on character boundaries so a single Unicode event never overruns Sunshine.
+    private static func typingChunks(_ text: String) -> [String] {
+        var chunks: [String] = []
+        var chunk = ""
+        for ch in text {
+            chunk.append(ch)
+            if chunk.utf8.count >= 200 { chunks.append(chunk); chunk = "" }
+        }
+        if !chunk.isEmpty { chunks.append(chunk) }
+        return chunks
     }
 
     // MARK: Slow network
@@ -341,12 +438,14 @@ final class SessionController: ObservableObject {
             wakeGaveUp = false
             startInbox()
             noteBatteryEaseOffIfNeeded()
+            directTouchSupportKnown()
             desktopView.becomeFirstResponderIfNeeded()
             desktopView.updateCursorLayer()
         case .failed:
             saveThumbnail()
             poorTimer?.invalidate()
             stopInbox()
+            dictation.stop()
             let wasRunning = connectedAt != nil
             connectedAt = nil
             // Already rejoining after a drop: this attempt failed, so back off and try again
@@ -380,6 +479,7 @@ final class SessionController: ObservableObject {
             poorTimer?.invalidate()
             endAutoReconnect()
             stopInbox()
+            dictation.stop()
             creditSmoothSession()
         case .needsPairing:
             // A pairing problem is never auto-retried; show the pairing card instead.
@@ -391,6 +491,8 @@ final class SessionController: ObservableObject {
     func scenePhaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
+            // Stop listening first, so what was heard is typed while the stream is still up.
+            dictation.stop()
             saveThumbnail()
             input.releaseHardwareKeys()
             wentToBackgroundWhileConnected = session.phase == .connected
@@ -417,6 +519,7 @@ final class SessionController: ObservableObject {
     func disconnect() {
         userDisconnected = true
         endAutoReconnect()
+        dictation.stop()
         saveThumbnail()
         session.disconnect()
     }
@@ -540,13 +643,7 @@ final class SessionController: ObservableObject {
         }
         // Break the text on character boundaries so a single Unicode event never overruns
         // Sunshine, and pace the chunks so a long paste doesn't flood the input queue.
-        var chunks: [String] = []
-        var chunk = ""
-        for ch in text {
-            chunk.append(ch)
-            if chunk.utf8.count >= 200 { chunks.append(chunk); chunk = "" }
-        }
-        if !chunk.isEmpty { chunks.append(chunk) }
+        let chunks = Self.typingChunks(text)
 
         pasteTask?.cancel()
         pasteTask = Task { [weak self] in

@@ -90,7 +90,7 @@ struct LaptopChrome: View {
             // Hinge
             LinearGradient(colors: [Color(p.hinge), Color(p.deckTop)], startPoint: .top, endPoint: .bottom)
                 .frame(height: hingeH)
-            LaptopKeyboardRepresentable(input: controller.input, skin: skin)
+            LaptopKeyboardRepresentable(controller: controller, skin: skin)
                 .frame(width: keyboardW, height: keyboardH)
                 .padding(.top, side * 0.6)
             trackpad(p, width: w, side: side)

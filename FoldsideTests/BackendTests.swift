@@ -94,6 +94,82 @@ final class BackendTests: XCTestCase {
         XCTAssertEqual(KeyShortcut(name: "Rename", modifiers: [], key: Scancode.function(2)).displayName, "Rename")
     }
 
+    // MARK: Direct touch
+
+    @MainActor
+    func testViewPointMapsToNormalizedTouch() {
+        // A 1920 × 1080 desktop drawn at half size, 40 pt in from the left and 100 pt down.
+        let desktop = CGSize(width: 1920, height: 1080)
+        let shown = CGRect(x: 40, y: 100, width: 960, height: 540)
+        let centre = DesktopView.remotePoint(CGPoint(x: 520, y: 370), displayRect: shown, desktopSize: desktop)
+        XCTAssertEqual(centre.x, 960, accuracy: 0.001)
+        XCTAssertEqual(centre.y, 540, accuracy: 0.001)
+        let n = DirectTouch.normalized(centre, in: desktop)
+        XCTAssertEqual(n?.x ?? -1, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(n?.y ?? -1, 0.5, accuracy: 0.0001)
+
+        // The top-left corner is 0, 0; a finger outside the picture lands on its edge, inside 0…1.
+        let corner = DesktopView.remotePoint(shown.origin, displayRect: shown, desktopSize: desktop)
+        XCTAssertEqual(DirectTouch.normalized(corner, in: desktop), .zero)
+        let outside = DesktopView.remotePoint(CGPoint(x: 5000, y: -50), displayRect: shown, desktopSize: desktop)
+        let edge = DirectTouch.normalized(outside, in: desktop)
+        XCTAssertEqual(edge?.y, 0)
+        XCTAssertLessThanOrEqual(edge?.x ?? 2, 1)
+        XCTAssertGreaterThan(edge?.x ?? 0, 0.99)
+
+        // Nothing is sent before the desktop's size is known.
+        XCTAssertNil(DirectTouch.normalized(CGPoint(x: 10, y: 10), in: .zero))
+    }
+
+    func testDirectTouchFallsBackWhenUnsupported() throws {
+        XCTAssertEqual(InputMode.direct.resolved(directTouch: false), .touch)
+        XCTAssertEqual(InputMode.direct.resolved(directTouch: true), .direct)
+        XCTAssertEqual(InputMode.trackpad.resolved(directTouch: false), .trackpad)
+        XCTAssertEqual(InputMode.available(directTouch: false), [.touch, .trackpad])
+        XCTAssertEqual(InputMode.available(directTouch: true), [.touch, .trackpad, .direct])
+
+        // The dock's button steps through whatever is available and wraps around.
+        let all = InputMode.available(directTouch: true)
+        XCTAssertEqual(InputMode.touch.next(in: all), .trackpad)
+        XCTAssertEqual(InputMode.trackpad.next(in: all), .direct)
+        XCTAssertEqual(InputMode.direct.next(in: all), .touch)
+        XCTAssertEqual(InputMode.trackpad.next(in: InputMode.available(directTouch: false)), .touch)
+
+        // A saved starting mode round-trips, and Screen Sharing never offers it.
+        var c = Connection()
+        c.defaultInputMode = .direct
+        let back = try JSONDecoder().decode(Connection.self, from: JSONEncoder().encode(c))
+        XCTAssertEqual(back.defaultInputMode, .direct)
+        c.backend = .screenSharing
+        XCTAssertFalse(c.mayOfferDirectTouch)
+    }
+
+    @MainActor
+    func testScreenSharingHasNoDirectTouch() {
+        let vnc: any RemoteSession = VNCSession(connection: Connection())
+        XCTAssertFalse(vnc.supportsDirectTouch)
+        let moonlight: any RemoteSession = StreamSession(connection: Connection(), store: ConnectionStore())
+        XCTAssertFalse(moonlight.supportsDirectTouch) // only known once a stream is running
+    }
+
+    // MARK: Quick actions
+
+    @MainActor
+    func testQuickActionsListRecentComputersFirst() {
+        func computer(_ name: String, _ last: TimeInterval?) -> Connection {
+            var c = Connection()
+            c.name = name
+            c.lastConnected = last.map { Date(timeIntervalSince1970: $0) }
+            return c
+        }
+        let list = [computer("never-1", nil), computer("old", 100), computer("new", 300),
+                    computer("never-2", nil), computer("mid", 200), computer("never-3", nil)]
+        // Newest first, then the never-connected ones in list order, four at most.
+        XCTAssertEqual(QuickActions.recent(list).map(\.name), ["new", "mid", "old", "never-1"])
+        XCTAssertEqual(QuickActions.recent(Array(list.prefix(2))).map(\.name), ["old", "never-1"])
+        XCTAssertTrue(QuickActions.recent([]).isEmpty)
+    }
+
     // MARK: Protocol abstraction
 
     @MainActor

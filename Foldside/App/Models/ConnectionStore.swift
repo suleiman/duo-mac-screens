@@ -155,6 +155,7 @@ final class ConnectionStore: ObservableObject {
     private func load() {
         guard let data = try? Data(contentsOf: fileURL) else { return }
         connections = (try? JSONDecoder().decode([Connection].self, from: data)) ?? []
+        QuickActions.refresh(from: self)
     }
 
     private func save() {
@@ -164,6 +165,9 @@ final class ConnectionStore: ObservableObject {
         } catch {
             print("Foldside: failed to save connections: \(error)")
         }
+        // Covers adding, renaming, deleting and duplicating a computer, and connecting to one
+        // (`markConnected` saves), so the app icon's long-press menu follows the library.
+        QuickActions.refresh(from: self)
     }
 }
 

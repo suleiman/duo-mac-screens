@@ -129,6 +129,7 @@ final class StreamSession: ObservableObject, RemoteSession {
         poorConnection = false
         lastTermination = 0
         lastFailureWasUnreachable = false
+        supportsDirectTouch = false
         streamID = MoonlightEngine.shared.nextID()
         let id = streamID
         task = Task { [weak self] in await self?.run(id) }
@@ -139,6 +140,8 @@ final class StreamSession: ObservableObject, RemoteSession {
         task = nil
         stopStats()
         releaseAllKeys()
+        cancelTouches()
+        supportsDirectTouch = false
         MoonlightEngine.shared.stop(id: streamID)
         streamID = 0
         if phase.isActive { phase = .disconnected }
@@ -227,7 +230,10 @@ final class StreamSession: ObservableObject, RemoteSession {
             guard streamID == id else { return }
             switch result {
             case .success:
-                if phase == .connecting { phase = .connected }
+                if phase == .connecting {
+                    supportsDirectTouch = Self.hostTakesTouch
+                    phase = .connected
+                }
             case let .failure(message):
                 phase = .failed(message)
             }
@@ -251,6 +257,7 @@ final class StreamSession: ObservableObject, RemoteSession {
 
     fileprivate func engineStarted(_ id: UInt64) {
         guard id == streamID else { return }
+        supportsDirectTouch = Self.hostTakesTouch
         phase = .connected
         statusText = ""
     }
@@ -260,6 +267,7 @@ final class StreamSession: ObservableObject, RemoteSession {
         MoonlightEngine.shared.stop(id: id)
         streamID = 0
         releaseAllKeys()
+        supportsDirectTouch = false
         lastTermination = error
         switch error {
         case 0:
@@ -404,6 +412,37 @@ final class StreamSession: ObservableObject, RemoteSession {
             _ = LiSendKeyboardEvent(Int16(bitPattern: 0x8000 | vk), CChar(KEY_ACTION_UP), 0)
         }
         heldKeys.removeAll()
+    }
+
+    // MARK: Direct touch
+
+    /// True while a stream is running to a host that takes touch contacts. The host says so in
+    /// its stream handshake: Sunshine on Windows does, older builds and Sunshine on a Mac don't.
+    /// Set before `phase` becomes `.connected`, so phase observers can read it.
+    private(set) var supportsDirectTouch = false
+
+    private static var hostTakesTouch: Bool {
+        LiGetHostFeatureFlags() & UInt32(LI_FF_PEN_TOUCH_EVENTS) != 0
+    }
+
+    func touch(_ touchPhase: RemoteTouchPhase, id: UInt32, at p: CGPoint, pressure: CGFloat) {
+        guard supportsDirectTouch, let n = DirectTouch.normalized(p, in: desktopSize) else { return }
+        let event: Int32
+        switch touchPhase {
+        case .down: event = LI_TOUCH_EVENT_DOWN
+        case .move: event = LI_TOUCH_EVENT_MOVE
+        case .up: event = LI_TOUCH_EVENT_UP
+        case .cancel: event = LI_TOUCH_EVENT_CANCEL
+        }
+        // The contact's size and rotation aren't known, which the protocol allows for.
+        _ = LiSendTouchEvent(UInt8(truncatingIfNeeded: event), id, Float(n.x), Float(n.y),
+                             Float(min(max(pressure, 0), 1)), 0, 0, UInt16(truncatingIfNeeded: LI_ROT_UNKNOWN))
+    }
+
+    func cancelTouches() {
+        guard supportsDirectTouch else { return }
+        _ = LiSendTouchEvent(UInt8(truncatingIfNeeded: LI_TOUCH_EVENT_CANCEL_ALL), 0, 0, 0, 0, 0, 0,
+                             UInt16(truncatingIfNeeded: LI_ROT_UNKNOWN))
     }
 
     // MARK: Frames

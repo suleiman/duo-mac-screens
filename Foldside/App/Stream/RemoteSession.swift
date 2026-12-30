@@ -62,4 +62,27 @@ protocol RemoteSession: AnyObject {
     func tap(_ scancode: UInt32)
     func type(_ text: String)
     func ctrlAltDel()
+
+    // Direct touch: fingers sent as real touch contacts (Moonlight to a host that takes them).
+    /// True while a running session's host accepts touch contacts.
+    var supportsDirectTouch: Bool { get }
+    /// One finger's contact. `id` stays the same from down to up; `pressure` is 0…1, 0 = unknown.
+    func touch(_ phase: RemoteTouchPhase, id: UInt32, at p: CGPoint, pressure: CGFloat)
+    /// Lifts every contact without acting on it (a local gesture took over, the mode changed).
+    func cancelTouches()
+}
+
+/// What a finger did, for `RemoteSession.touch`.
+enum RemoteTouchPhase {
+    case down, move, up, cancel
+}
+
+enum DirectTouch {
+    /// A point in remote framebuffer pixels as 0…1 of the desktop, which is how touch contacts
+    /// are sent. `nil` until the desktop's size is known.
+    static func normalized(_ p: CGPoint, in desktopSize: CGSize) -> CGPoint? {
+        guard desktopSize.width > 0, desktopSize.height > 0 else { return nil }
+        return CGPoint(x: min(max(p.x / desktopSize.width, 0), 1),
+                       y: min(max(p.y / desktopSize.height, 0), 1))
+    }
 }

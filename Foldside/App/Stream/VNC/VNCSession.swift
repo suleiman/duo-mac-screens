@@ -278,4 +278,9 @@ final class VNCSession: ObservableObject, RemoteSession {
         sendKey(0xFFE9, down: false)
         sendKey(0xFFE3, down: false)
     }
+
+    // Screen Sharing carries a pointer and keys only, so there is no Direct touch.
+    var supportsDirectTouch: Bool { false }
+    func touch(_ phase: RemoteTouchPhase, id: UInt32, at p: CGPoint, pressure: CGFloat) {}
+    func cancelTouches() {}
 }
